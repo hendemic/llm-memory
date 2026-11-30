@@ -13,6 +13,7 @@ import {
   listCoreMemories,
   listMemories,
   listTopics,
+  markReviewed,
   retagMemories,
   searchMemories,
   updateMemory,
@@ -36,6 +37,7 @@ const coreFlag = z.enum(["true", "false"]).optional().transform((value) => (valu
 const listQuery = z.object({
   tags: tagList,
   core: coreFlag,
+  order: z.enum(["newest", "review"]).default("newest"),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
@@ -61,6 +63,7 @@ const ids = z.array(id).min(1).max(500);
 const bulkBody = z.discriminatedUnion("action", [
   z.object({ action: z.literal("delete"), ids }),
   z.object({ action: z.literal("retag"), ids, add: tags.default([]), remove: tags.default([]) }),
+  z.object({ action: z.literal("review"), ids }),
 ]);
 
 class NotFound extends Error {}
@@ -167,10 +170,10 @@ export function webApiRouter(): Router {
 
   router.post("/memories/bulk", async (req, res) => {
     const body = bulkBody.parse(req.body);
-    const affected =
-      body.action === "delete"
-        ? await deleteMemories(namespace, body.ids)
-        : await retagMemories({ namespace, ids: body.ids, add: body.add, remove: body.remove });
+    let affected: number;
+    if (body.action === "delete") affected = await deleteMemories(namespace, body.ids);
+    else if (body.action === "review") affected = (await markReviewed(namespace, body.ids)).length;
+    else affected = await retagMemories({ namespace, ids: body.ids, add: body.add, remove: body.remove });
     res.json({ affected });
   });
 

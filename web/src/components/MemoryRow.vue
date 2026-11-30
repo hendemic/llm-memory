@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { DsBadge, DsButton, DsCheckbox, DsChip, DsIconButton } from "@hendemic/ds";
-import { Pencil, Pin, Trash2 } from "@lucide/vue";
+import { CircleCheck, Pencil, Pin, Trash2 } from "@lucide/vue";
 import { computed, ref } from "vue";
 import type { Memory } from "../types";
 
 const { memory, selected } = defineProps<{ memory: Memory; selected: boolean }>();
-const emit = defineEmits<{ "update:selected": [value: boolean]; edit: []; remove: [] }>();
+const emit = defineEmits<{ "update:selected": [value: boolean]; edit: []; remove: []; reviewed: [] }>();
 
 // Long memories are clamped so the list stays scannable; the full text is one click away.
 const CLAMP_CHARS = 420;
@@ -14,6 +14,9 @@ const long = computed(() => memory.content.length > CLAMP_CHARS || memory.conten
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const updated = computed(() => dateFormat.format(new Date(memory.updated_at)));
+const reviewed = computed(() =>
+  memory.reviewed_at ? `Reviewed ${dateFormat.format(new Date(memory.reviewed_at))}` : "Not reviewed yet",
+);
 const match = computed(() =>
   memory.similarity === undefined ? undefined : `${Math.round(memory.similarity * 100)}% match`,
 );
@@ -40,12 +43,15 @@ const metadataCount = computed(() => Object.keys(memory.metadata).length);
         </DsBadge>
         <DsChip v-for="tag in memory.tags" :key="tag" :label="tag" size="sm" />
         <span class="memory-row__facts">
-          <template v-if="match">{{ match }} · </template>Updated {{ updated
+          <template v-if="match">{{ match }} · </template>Updated {{ updated }} · {{ reviewed
           }}<template v-if="metadataCount"> · {{ metadataCount }} metadata {{ metadataCount === 1 ? "field" : "fields" }}</template>
         </span>
       </div>
     </div>
     <div class="memory-row__actions">
+      <DsIconButton size="sm" tone="quiet" label="Mark reviewed: still accurate" @click="emit('reviewed')">
+        <CircleCheck :size="20" :stroke-width="1.75" />
+      </DsIconButton>
       <DsIconButton size="sm" tone="quiet" label="Edit memory" @click="emit('edit')">
         <Pencil :size="20" :stroke-width="1.75" />
       </DsIconButton>

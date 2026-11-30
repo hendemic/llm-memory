@@ -20,7 +20,7 @@ import {
 import { LogOut, Plus } from "@lucide/vue";
 import { computed, onMounted, ref, watch } from "vue";
 import { api, messageOf, type MemoryFilter } from "../api";
-import type { Memory, Overview, Scope } from "../types";
+import type { Memory, Order, Overview, Scope } from "../types";
 import BulkTagDialog from "./BulkTagDialog.vue";
 import MemoryDialog from "./MemoryDialog.vue";
 import MemoryRow from "./MemoryRow.vue";
@@ -36,13 +36,23 @@ const scopes: DsSegmentedItem<Scope>[] = [
   { value: "core", label: "Core" },
   { value: "topical", label: "Topical" },
 ];
+const orders: DsSegmentedItem<Order>[] = [
+  { value: "newest", label: "Newest" },
+  { value: "review", label: "Review due" },
+];
 
 // ── Filters ─────────────────────────────────────────────────────────────
 const searchText = ref("");
 const query = ref("");
 const scope = ref<Scope>("all");
 const filterTags = ref<string[]>([]);
-const filter = computed<MemoryFilter>(() => ({ query: query.value, scope: scope.value, tags: filterTags.value }));
+const order = ref<Order>("newest");
+const filter = computed<MemoryFilter>(() => ({
+  query: query.value,
+  scope: scope.value,
+  tags: filterTags.value,
+  order: order.value,
+}));
 const searching = computed(() => query.value !== "");
 const filtered = computed(() => searching.value || scope.value !== "all" || filterTags.value.length > 0);
 
@@ -114,7 +124,8 @@ const summary = computed(() => {
   const count = total.value;
   const noun = count === 1 ? "memory" : "memories";
   if (searching.value) return `${count} ${count === 1 ? "match" : "matches"} for “${query.value}”, closest first`;
-  return filtered.value ? `${count} matching ${noun}` : `${count} ${noun}, newest first`;
+  const sorted = order.value === "review" ? "least recently reviewed first" : "newest first";
+  return `${count} ${filtered.value ? "matching " : ""}${noun}, ${sorted}`;
 });
 
 function clearFilters() {
@@ -162,6 +173,23 @@ function onSaved(memory: Memory, created: boolean) {
   memories.value = memories.value.map((m) => (m.id === memory.id ? { ...memory, similarity: m.similarity } : m));
   toaster.show({ id: STATUS_TOAST, tone: "success", title: "Memory saved" });
   void loadOverview();
+}
+
+// ── Review ──────────────────────────────────────────────────────────────
+// Confirms memories are still accurate without changing them.
+async function markReviewed(targets: Memory[]) {
+  try {
+    const { affected } = await api.markReviewed(targets.map((memory) => memory.id));
+    toaster.show({
+      id: STATUS_TOAST,
+      tone: "success",
+      title: affected === 1 ? "Marked as reviewed" : `${affected} memories marked as reviewed`,
+    });
+    // In review order the reviewed rows drop to the end, so reload rather than patch in place.
+    void load();
+  } catch (err) {
+    toaster.show({ tone: "danger", title: "Couldn't mark as reviewed", description: messageOf(err) });
+  }
 }
 
 // ── Delete ──────────────────────────────────────────────────────────────
@@ -273,6 +301,7 @@ async function signOut() {
       <DsSearchField v-model="searchText" placeholder="Search by meaning" label="Search memories" />
       <div class="memories__filter-row">
         <DsSegmentedControl v-model="scope" :items="scopes" size="sm" label="Show" />
+        <DsSegmentedControl v-model="order" :items="orders" size="sm" label="Sort" />
         <DsFormField class="memories__tag-filter" label="Filter by tag" hide-label>
           <DsTagInput v-model="filterTags" :suggestions="tagNames" :creatable="false" size="sm" placeholder="Filter by tag" />
         </DsFormField>
@@ -282,6 +311,7 @@ async function signOut() {
     <div class="memories__results">
       <DsSelectionBar :count="selected.size" @clear="selected = new Set()">
         <template #actions>
+          <DsButton size="sm" @click="markReviewed(selectedMemories)">Mark reviewed</DsButton>
           <DsButton size="sm" @click="openTags('add')">Add tags</DsButton>
           <DsButton size="sm" :disabled="!selectedTags.length" @click="openTags('remove')">Remove tags</DsButton>
           <DsButton size="sm" variant="destructive" @click="askDelete(selectedMemories)">Delete</DsButton>
@@ -317,6 +347,7 @@ async function signOut() {
               :memory="memory"
               :selected="selected.has(memory.id)"
               @update:selected="setSelected(memory.id, $event)"
+              @reviewed="markReviewed([memory])"
               @edit="openEditor(memory)"
               @remove="askDelete([memory])"
             />

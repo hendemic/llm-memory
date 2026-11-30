@@ -56,6 +56,9 @@ export async function migrate(): Promise<void> {
       "CREATE INDEX IF NOT EXISTS memories_core_idx ON memories (namespace, created_at) WHERE core",
     );
 
+    // When the memory was last confirmed still true; NULL until its first review or content rewrite.
+    await client.query("ALTER TABLE memories ADD COLUMN IF NOT EXISTS reviewed_at timestamptz");
+
     // The column dimension is fixed at creation; fail loudly if the configured model no longer matches.
     const { rows } = await client.query<{ dims: number }>(`
       SELECT atttypmod AS dims FROM pg_attribute
