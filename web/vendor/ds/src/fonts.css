@@ -1,0 +1,2 @@
+/* Self-hosted rather than Google Fonts so installed PWAs render correctly offline. */
+@import "@fontsource-variable/inter/wght.css";

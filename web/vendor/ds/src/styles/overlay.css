@@ -1,0 +1,50 @@
+/*
+ * The anchored overlay surface shared by DsPopover and DsMenu: one container at the
+ * overlay elevation that grows out of its trigger.
+ *
+ * Markup, inside the reka content element (which carries `.ds-overlay`):
+ *   <div class="ds-overlay-shadow" :data-theme="scheme">   theme hand-off + shadow
+ *     <div class="ds-overlay-panel">…</div>                 the container
+ */
+@layer components {
+  .ds-overlay {
+    z-index: var(--ds-z-overlay);
+    outline: none;
+  }
+  /* drop-shadow on a parent (not box-shadow on the panel) so the shadow follows the
+     panel while it scales, and so a future clip-path unfold can't clip it away. */
+  .ds-overlay-shadow {
+    filter: drop-shadow(var(--ds-shadow-overlay));
+  }
+  .ds-overlay-panel {
+    /* Starting scale for the grow-in: small enough to read as "coming from the
+       trigger", large enough not to look like a zoom effect. */
+    --_grow-from: 0.92;
+    box-sizing: border-box;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-container);
+    background: var(--ds-background);
+    color: var(--ds-text);
+    font-family: var(--ds-font-sans);
+    /* Each component points this at reka's per-primitive transform-origin variable,
+       which is the corner or edge that touches the trigger. */
+    transform-origin: var(--_origin, top left);
+  }
+  .ds-overlay[data-state="open"] .ds-overlay-panel {
+    animation: ds-overlay-grow var(--ds-duration-base) var(--ds-ease);
+  }
+  .ds-overlay[data-state="closed"] .ds-overlay-panel {
+    animation: ds-overlay-grow var(--ds-duration-fast) var(--ds-ease) reverse;
+  }
+  @keyframes ds-overlay-grow {
+    from {
+      opacity: 0;
+      scale: var(--_grow-from);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ds-overlay .ds-overlay-panel {
+      animation: none !important;
+    }
+  }
+}
