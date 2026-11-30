@@ -1,0 +1,80 @@
+/*
+ * The "unfold" overlay: instead of dropping a detached box below a control, the panel
+ * is laid exactly over its trigger, repeats the trigger's row as a header, and grows
+ * from the trigger's pill shape into a container. Shared by DsPillSelect and DsSelect.
+ *
+ * Structure (inside a reka SelectContent with class ds-unfold__content, positioned with
+ * a negative side offset equal to the trigger's height):
+ *   .ds-unfold__shadow[data-theme]   drop-shadow follows the animated clip
+ *     .ds-unfold__panel              the container; set --_unfold-edge / --_unfold-border
+ *       <header row>                 a visual repeat of the trigger's content
+ *       .ds-unfold__list             the listbox viewport
+ */
+@layer components {
+  .ds-unfold__content {
+    z-index: var(--ds-z-overlay);
+  }
+  /* drop-shadow on a parent (not box-shadow on the panel) so the shadow follows the
+     animated clip shape instead of being clipped away with it. */
+  .ds-unfold__shadow {
+    filter: drop-shadow(var(--ds-shadow-overlay));
+  }
+  .ds-unfold__panel {
+    box-sizing: border-box;
+    min-width: var(--reka-select-trigger-width);
+    border: var(--_unfold-edge, 1px) solid var(--_unfold-border, var(--ds-border-strong));
+    border-radius: var(--ds-radius-container);
+    background: var(--ds-background);
+    overflow: hidden;
+  }
+  .ds-unfold__list {
+    padding: 0 var(--ds-space-1) var(--ds-space-1);
+  }
+
+  /* Grow from the trigger's pill to the full container. */
+  [data-state="open"] .ds-unfold__panel {
+    animation: ds-unfold var(--ds-duration-base) var(--ds-ease);
+  }
+  [data-state="closed"] .ds-unfold__panel {
+    animation: ds-unfold var(--ds-duration-fast) var(--ds-ease) reverse;
+  }
+  @keyframes ds-unfold {
+    from {
+      clip-path: inset(
+        0 calc(100% - var(--reka-select-trigger-width)) calc(100% - var(--reka-select-trigger-height)) 0
+          round calc(var(--reka-select-trigger-height) / 2)
+      );
+    }
+    to {
+      clip-path: inset(0 0 0 0 round var(--ds-radius-container));
+    }
+  }
+
+  /* Centred on the trigger (align="center"), for a panel wider than its trigger that
+     should spread out to both sides, e.g. a calendar under a date label. Popover-based
+     users alias the trigger size first:
+       --reka-select-trigger-width: var(--reka-popover-trigger-width); (and -height) */
+  [data-state="open"] .ds-unfold__panel--center {
+    animation-name: ds-unfold-center;
+  }
+  [data-state="closed"] .ds-unfold__panel--center {
+    animation-name: ds-unfold-center;
+  }
+  @keyframes ds-unfold-center {
+    from {
+      clip-path: inset(
+        0 calc((100% - var(--reka-select-trigger-width)) / 2) calc(100% - var(--reka-select-trigger-height))
+          calc((100% - var(--reka-select-trigger-width)) / 2) round calc(var(--reka-select-trigger-height) / 2)
+      );
+    }
+    to {
+      clip-path: inset(0 0 0 0 round var(--ds-radius-container));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ds-unfold__panel {
+      animation: none !important;
+    }
+  }
+}

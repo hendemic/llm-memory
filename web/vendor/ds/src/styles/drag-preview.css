@@ -1,0 +1,74 @@
+/*
+ * The drag preview pill: what you're carrying while a drag is in flight ("Eggs",
+ * "3 items"). Shared by DsDragPreview (the floating touch preview) and
+ * dsSetDragImage (the HTML5 drag image), so both drags look identical.
+ *
+ *   <div class="ds-drag-preview">
+ *     <span class="ds-drag-preview__count">3</span>     optional, when carrying several
+ *     <span class="ds-drag-preview__label">items</span>
+ *   </div>
+ *
+ * Neutral inverse fill: it's the thing you picked up, which is plain selection, not
+ * action or wayfinding. Overlay elevation, since it floats above everything.
+ */
+@layer components {
+  .ds-drag-preview {
+    /* How far above the finger the floating preview sits, so the finger doesn't hide it. */
+    --_lift: var(--ds-space-6);
+    --_max-width: 16rem;
+    --_pad: var(--ds-space-1);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ds-space-2);
+    box-sizing: border-box;
+    max-width: var(--_max-width);
+    padding: var(--_pad) var(--ds-space-3);
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-surface-inverse);
+    color: var(--ds-text-on-inverse);
+    font-family: var(--ds-font-sans);
+    font-size: var(--ds-type-body-size);
+    line-height: var(--ds-type-body-leading);
+    font-weight: var(--ds-type-body-weight);
+    white-space: nowrap;
+    box-shadow: var(--ds-shadow-overlay);
+    pointer-events: none;
+    user-select: none;
+  }
+  /* The count is a pill inside the pill, inset by the same amount on every side. */
+  .ds-drag-preview:has(.ds-drag-preview__count) {
+    padding-inline-start: var(--_pad);
+  }
+  .ds-drag-preview__count {
+    box-sizing: border-box;
+    min-width: calc(1em * var(--ds-type-body-leading) + 2 * var(--_pad));
+    padding: var(--_pad) var(--ds-space-2);
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-text-on-inverse);
+    color: var(--ds-surface-inverse);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .ds-drag-preview__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Following a finger: fixed to the viewport, centred above the touch point. The
+     position comes in as --_x / --_y so a move only touches two custom properties. */
+  .ds-drag-preview--floating {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: var(--ds-z-overlay);
+    transform: translate(calc(var(--_x, 0px) - 50%), calc(var(--_y, 0px) - 100% - var(--_lift)));
+  }
+
+  /* Rendered off-screen just long enough for the browser to snapshot it as an HTML5
+     drag image. */
+  .ds-drag-preview--image {
+    position: fixed;
+    top: -100vh;
+    left: 0;
+  }
+}

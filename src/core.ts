@@ -16,7 +16,11 @@ export function charLength(text: string): number {
 }
 
 export class CoreLimitError extends Error {
-  constructor(message: string) {
+  // `reason` is the short human explanation; `message` adds instructions for the model.
+  constructor(
+    message: string,
+    readonly reason: string,
+  ) {
     super(message);
     this.name = "CoreLimitError";
   }
@@ -42,5 +46,6 @@ export function checkCoreBudget(others: CoreEntry[], content: string, limits: Co
       "Show the user the current core memories below and ask which to demote (update_memory with core=false) " +
       "or shorten, or save this one as topical (core=false) instead.\n" +
       `Current core memories: ${JSON.stringify(others.map(({ id, content }) => ({ id, content })))}`,
+    reason,
   );
 }

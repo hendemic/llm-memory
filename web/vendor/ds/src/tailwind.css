@@ -1,0 +1,81 @@
+/*
+ * Tailwind v4 bridge. Import after `@import "tailwindcss"` and the tokens.
+ * Utilities are `ds-`-prefixed (bg-ds-surface, text-ds-text-muted, rounded-ds-container)
+ * so they read like the Figma names and can coexist with a legacy theme during migration.
+ * `inline` makes utilities emit var(--ds-*) directly, so theme islands keep working.
+ */
+@theme inline {
+  --font-sans: var(--ds-font-sans);
+
+  --color-ds-background: var(--ds-background);
+  --color-ds-text: var(--ds-text);
+  --color-ds-wayfinding: var(--ds-wayfinding);
+  --color-ds-action: var(--ds-action);
+  --color-ds-icons: var(--ds-icons);
+  --color-ds-surface: var(--ds-surface);
+  --color-ds-surface-inverse: var(--ds-surface-inverse);
+  --color-ds-text-on-inverse: var(--ds-text-on-inverse);
+  --color-ds-text-muted: var(--ds-text-muted);
+  --color-ds-text-disabled: var(--ds-text-disabled);
+  --color-ds-text-subtle: var(--ds-text-subtle);
+  --color-ds-text-faint: var(--ds-text-faint);
+  --color-ds-text-on-wayfinding: var(--ds-text-on-wayfinding);
+  --color-ds-text-on-action: var(--ds-text-on-action);
+  --color-ds-surface-hover: var(--ds-surface-hover);
+  --color-ds-action-subtle: var(--ds-action-subtle);
+  --color-ds-wayfinding-subtle: var(--ds-wayfinding-subtle);
+  --color-ds-danger: var(--ds-danger);
+  --color-ds-text-on-danger: var(--ds-text-on-danger);
+  --color-ds-danger-subtle: var(--ds-danger-subtle);
+  --color-ds-success: var(--ds-success);
+  --color-ds-text-on-success: var(--ds-text-on-success);
+  --color-ds-success-subtle: var(--ds-success-subtle);
+  --color-ds-border: var(--ds-border);
+  --color-ds-border-strong: var(--ds-border-strong);
+  --color-ds-border-focus: var(--ds-border-focus);
+  --color-ds-track: var(--ds-track);
+  --color-ds-scrim: var(--ds-scrim);
+
+  /* Type roles: text-ds-heading etc. set size, leading and weight together. */
+  --text-ds-title: var(--ds-type-title-size);
+  --text-ds-title--line-height: var(--ds-type-title-leading);
+  --text-ds-title--font-weight: var(--ds-type-title-weight);
+  --text-ds-title--letter-spacing: var(--ds-type-title-tracking);
+  --text-ds-heading: var(--ds-type-heading-size);
+  --text-ds-heading--line-height: var(--ds-type-heading-leading);
+  --text-ds-heading--font-weight: var(--ds-type-heading-weight);
+  --text-ds-subheading: var(--ds-type-subheading-size);
+  --text-ds-subheading--line-height: var(--ds-type-subheading-leading);
+  --text-ds-subheading--font-weight: var(--ds-type-subheading-weight);
+  --text-ds-legend: var(--ds-type-legend-size);
+  --text-ds-legend--line-height: var(--ds-type-legend-leading);
+  --text-ds-legend--font-weight: var(--ds-type-legend-weight);
+  --text-ds-body: var(--ds-type-body-size);
+  --text-ds-body--line-height: var(--ds-type-body-leading);
+  --text-ds-body--font-weight: var(--ds-type-body-weight);
+  --text-ds-secondary: var(--ds-type-secondary-size);
+  --text-ds-secondary--line-height: var(--ds-type-secondary-leading);
+  --text-ds-secondary--font-weight: var(--ds-type-secondary-weight);
+
+  --radius-ds-container: var(--ds-radius-container);
+  --radius-ds-pill: var(--ds-radius-pill);
+
+  --shadow-ds-raised: var(--ds-shadow-raised);
+  --shadow-ds-overlay: var(--ds-shadow-overlay);
+}
+
+/* Tailwind v4 has no z-index theme namespace; expose the levels as utilities. */
+@utility z-ds-raised {
+  z-index: var(--ds-z-raised);
+}
+@utility z-ds-overlay {
+  z-index: var(--ds-z-overlay);
+}
+@utility z-ds-dock {
+  z-index: var(--ds-z-dock);
+}
+@utility z-ds-toast {
+  z-index: var(--ds-z-toast);
+}
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *, .dark, .dark *));

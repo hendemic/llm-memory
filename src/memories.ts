@@ -111,6 +111,17 @@ export async function listMemories(input: {
   return rows;
 }
 
+export async function countMemories(input: { namespace: string; tags?: string[]; core?: boolean }): Promise<number> {
+  const { rows } = await pool.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM memories
+     WHERE namespace = $1
+       AND ($2::text[] IS NULL OR tags && $2::text[])
+       AND ($3::boolean IS NULL OR core = $3::boolean)`,
+    [input.namespace, input.tags ?? null, input.core ?? null],
+  );
+  return rows[0].count;
+}
+
 // Oldest first, so the always-loaded set reads in a stable order.
 export async function listCoreMemories(namespace: string): Promise<Memory[]> {
   const { rows } = await pool.query<Memory>(
@@ -209,4 +220,34 @@ export async function updateMemory(input: {
 export async function deleteMemory(namespace: string, id: string): Promise<boolean> {
   const { rowCount } = await pool.query("DELETE FROM memories WHERE id = $1 AND namespace = $2", [id, namespace]);
   return (rowCount ?? 0) > 0;
+}
+
+export async function deleteMemories(namespace: string, ids: string[]): Promise<number> {
+  const { rowCount } = await pool.query("DELETE FROM memories WHERE namespace = $1 AND id = ANY($2::uuid[])", [
+    namespace,
+    ids,
+  ]);
+  return rowCount ?? 0;
+}
+
+// Tags don't feed the embedding, so retagging needs no re-embed. Added tags keep their order and aren't duplicated.
+export async function retagMemories(input: {
+  namespace: string;
+  ids: string[];
+  add: string[];
+  remove: string[];
+}): Promise<number> {
+  const { rowCount } = await pool.query(
+    `UPDATE memories SET
+       tags = ARRAY(
+         SELECT tag FROM unnest(tags || $3::text[]) WITH ORDINALITY AS t(tag, position)
+         WHERE tag <> ALL($4::text[])
+         GROUP BY tag
+         ORDER BY min(position)
+       ),
+       updated_at = now()
+     WHERE namespace = $1 AND id = ANY($2::uuid[])`,
+    [input.namespace, input.ids, input.add, input.remove],
+  );
+  return rowCount ?? 0;
 }

@@ -1,0 +1,89 @@
+/*
+ * Shared chip geometry for DsChip, DsToggleChip and DsToggleChipGroup, so the three
+ * can't drift apart. Each of them pulls this in with `<style src>`; the bundler
+ * dedupes it.
+ */
+@layer components {
+  .ds-chip {
+    --_height: 2rem;
+    --_pad: var(--ds-space-3);
+    /* Gap between the chip's edge and a nested pill (the remove button), equal on
+       every side so the curves share a centre. */
+    --_inset: var(--ds-space-1);
+    --_edge: 1px;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ds-space-1);
+    box-sizing: border-box;
+    height: var(--_height);
+    padding: 0 calc(var(--_pad) - var(--_edge));
+    border: var(--_edge) solid transparent;
+    border-radius: var(--ds-radius-pill);
+    background: transparent;
+    color: var(--ds-text);
+    font-family: var(--ds-font-sans);
+    font-size: var(--ds-type-body-size);
+    font-weight: var(--ds-type-body-weight);
+    line-height: 1;
+    white-space: nowrap;
+    text-decoration: none;
+    vertical-align: middle;
+    transition:
+      background-color var(--ds-duration-fast) var(--ds-ease),
+      border-color var(--ds-duration-fast) var(--ds-ease),
+      color var(--ds-duration-fast) var(--ds-ease);
+  }
+  .ds-chip--sm {
+    --_height: 1.5rem;
+    --_pad: var(--ds-space-2);
+    --_inset: calc(var(--ds-space-1) / 2);
+    font-size: var(--ds-type-secondary-size);
+  }
+  .ds-chip__icon {
+    display: inline-flex;
+    margin-left: calc(-1 * var(--ds-space-1));
+  }
+  .ds-chip__label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Interactive chips */
+  button.ds-chip {
+    cursor: pointer;
+  }
+  button.ds-chip:focus-visible {
+    outline: var(--ds-ring-width) solid var(--ds-focus-ring);
+    outline-offset: var(--ds-ring-offset);
+  }
+  /* Opacity, not --ds-text-disabled: on a track fill in dark mode that token vanishes. */
+  button.ds-chip:disabled,
+  .ds-chip[data-disabled] {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  /* Touch: a 44px-tall target without a taller chip. */
+  @media (pointer: coarse) {
+    button.ds-chip::before {
+      content: "";
+      position: absolute;
+      inset: calc((var(--_height) - var(--ds-control-height)) / 2) 0;
+    }
+  }
+
+  /* Toggle: outlined at rest, plain selection (neutral inverse fill) when on. */
+  .ds-chip--toggle {
+    border-color: var(--ds-border);
+  }
+  @media (hover: hover) {
+    .ds-chip--toggle:hover:not(:disabled, [data-disabled], [data-state="on"]) {
+      background: var(--ds-surface-hover);
+    }
+  }
+  .ds-chip--toggle[data-state="on"] {
+    border-color: transparent;
+    background: var(--ds-text);
+    color: var(--ds-background);
+  }
+}

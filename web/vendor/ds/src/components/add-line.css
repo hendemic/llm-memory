@@ -1,0 +1,49 @@
+/*
+ * The quiet "+ Add …" trigger, shared by DsAddLine and DsInlineComposer's collapsed
+ * trigger so the two can't drift apart. Both render a ghost DsButton with a "+" icon.
+ * - heading: ghost text in the heading role, flush (DsButton `flush`), so the "+"
+ *   starts on the content edge in line with the headings above.
+ * - row: a ghost DsChecklistRow — row height, inset, gap and container radius, the "+"
+ *   in the checkbox's 1.25rem box, body text, subtle.
+ */
+@layer components {
+  .ds-button.ds-add-line--heading,
+  .ds-button.ds-composer__trigger--heading {
+    font-size: var(--ds-type-heading-size);
+    line-height: var(--ds-type-heading-leading);
+    font-weight: var(--ds-type-heading-weight);
+  }
+  .ds-button.ds-add-line--heading[data-tone="muted"],
+  .ds-button.ds-composer__trigger--heading[data-tone="muted"] {
+    color: var(--ds-text-subtle);
+  }
+  /* Subtle is below AA at rest in light; interaction lifts ghost triggers to full text. */
+  .ds-button.ds-add-line--heading[data-tone="muted"]:is(:hover, :focus-visible),
+  .ds-button.ds-composer__trigger--heading[data-tone="muted"]:is(:hover, :focus-visible),
+  .ds-button.ds-add-line--row:is(:hover, :focus-visible),
+  .ds-button.ds-composer__trigger--row:is(:hover, :focus-visible) {
+    color: var(--ds-text);
+  }
+  .ds-button.ds-add-line--row,
+  .ds-button.ds-composer__trigger--row {
+    justify-content: flex-start;
+    width: 100%;
+    height: auto;
+    min-height: var(--ds-control-height);
+    padding: 0 var(--ds-space-2);
+    gap: var(--ds-space-2);
+    border-radius: var(--ds-radius-container);
+    color: var(--ds-text-subtle);
+    font-size: var(--ds-type-body-size);
+    line-height: var(--ds-type-body-leading);
+    font-weight: var(--ds-type-body-weight);
+  }
+  .ds-button.ds-add-line--row .ds-button__icon,
+  .ds-button.ds-composer__trigger--row .ds-button__icon {
+    justify-content: center;
+    align-items: center;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-left: 0;
+  }
+}

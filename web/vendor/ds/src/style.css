@@ -1,0 +1,5 @@
+/* Everything a non-Tailwind consumer needs: font faces, tokens, base element defaults.
+   Tailwind v4 consumers import `@hendemic/ds/tokens.css` and then `@hendemic/ds/tailwind.css`
+   directly instead of this combined entry. */
+@import "./fonts.css";
+@import "./tokens.css";

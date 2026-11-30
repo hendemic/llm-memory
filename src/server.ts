@@ -13,12 +13,8 @@ import {
   searchMemories,
   updateMemory,
 } from "./memories.js";
+import { content, metadata, tags } from "./schemas.js";
 
-const tags = z.array(z.string().min(1).max(100)).max(50);
-// A "core" key here is a common mistake (often from a stale tool schema) that would silently not take effect.
-const metadata = z
-  .record(z.string(), z.unknown())
-  .refine((m) => !("core" in m), "Don't put core in metadata; use the top-level core field.");
 const CORE_RULE =
   "Set core=true only if the user explicitly asked for this to always be remembered or loaded every session, " +
   "or you asked and they agreed; you may suggest it for lasting, broadly relevant facts.";
@@ -103,7 +99,7 @@ export function createServer({ namespace }: ServerOptions): McpServer {
         "self-contained statement (e.g. \"User prefers TypeScript over Python for new projects\"). Not for ephemeral " +
         "details or secrets. If the fact is already stored, use update_memory instead.",
       inputSchema: {
-        content: z.string().min(1).max(20_000).describe("The memory to store."),
+        content: content.describe("The memory to store."),
         tags: tags.default([]).describe("A few short category labels, e.g. ['preference', 'project:foo']."),
         metadata: metadata.default({}).describe("Optional arbitrary JSON metadata."),
         core: z
@@ -160,7 +156,7 @@ export function createServer({ namespace }: ServerOptions): McpServer {
         "fields provided change; new content is re-embedded. Also promotes a memory to core or demotes it to topical.",
       inputSchema: {
         id: z.uuid(),
-        content: z.string().min(1).max(20_000).optional(),
+        content: content.optional(),
         tags: tags.optional().describe("Replaces the existing tags."),
         metadata: metadata.optional().describe("Replaces the existing metadata."),
         core: z
