@@ -1,0 +1,19 @@
+/* Page-level layout only. Everything visual comes from the design system's tokens. */
+html,
+body,
+#app {
+  min-height: 100dvh;
+  margin: 0;
+}
+
+.page {
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: var(--ds-space-6) var(--ds-space-4) var(--ds-space-10);
+}
+
+.page-loading {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+}

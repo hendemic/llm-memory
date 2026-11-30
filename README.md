@@ -69,6 +69,12 @@ Core memories are fetched by a tool call, not embedded in the instructions. clau
 
 See `.env.example`.
 
+## Web editor
+
+The same service serves a small editor at `/` for browsing, searching, adding, editing and deleting memories, including bulk delete and retag. Sign in with `OWNER_PASSWORD`; the session is an httpOnly, SameSite=Strict cookie whose hash is stored in Postgres (`web_sessions`), valid for 30 days. Failed attempts share the rate limiter used by the OAuth consent page.
+
+The UI is a Vue 3 app in `web/`, built with Vite to `web/dist` as part of `npm run build` and talking to a JSON API under `/api`. Its components come from the `@hendemic/ds` design system, currently vendored under `web/vendor/ds` (see the README there for switching to the published package). Deletes are permanent, exactly like `forget`.
+
 ## Local development
 
 Requires Node 22+ and a Postgres with the pgvector extension available (for example the `pgvector/pgvector:pg17` Docker image).
@@ -82,6 +88,10 @@ npm run dev
 ```
 
 Other scripts: `npm run build`, `npm start`, `npm run typecheck`.
+
+`npm run dev` serves the editor from `web/dist` if it has been built (`npm run build:web`). To work on the UI with hot reload, also run `npm run dev:web` and open http://localhost:5173, which proxies `/api` to port 3000.
+
+No embeddings key at hand? `npm run fake-embeddings` starts a stand-in endpoint; set `EMBEDDING_BASE_URL=http://localhost:4010/v1` and any `EMBEDDING_API_KEY`. Its vectors only reflect shared words, so search ranking is not meaningful.
 
 ## Deploying on Railway
 

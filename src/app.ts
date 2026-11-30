@@ -4,6 +4,8 @@ import { authRouter, requireMcpAuth, type OwnerAuthProvider } from "./auth/index
 import { pool } from "./db.js";
 import { DEFAULT_NAMESPACE } from "./memories.js";
 import { createServer } from "./server.js";
+import { webApiRouter } from "./web/api.js";
+import { webStaticRouter } from "./web/static.js";
 
 export function createApp(provider: OwnerAuthProvider): Express {
   const app = express();
@@ -21,6 +23,10 @@ export function createApp(provider: OwnerAuthProvider): Express {
   });
 
   app.use(authRouter(provider));
+
+  // The editor: a static page at / and its JSON API, signed in with the owner passphrase.
+  app.use("/api", webApiRouter());
+  app.use(webStaticRouter());
 
   // Stateless Streamable HTTP: a fresh server + transport per request, no sessions to track.
   app.post("/mcp", requireMcpAuth(provider), async (req, res) => {

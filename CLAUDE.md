@@ -4,7 +4,10 @@ Remote MCP server (Streamable HTTP, stateless) giving LLMs long-term memory: Pos
 
 ## Commands
 
-- `npm run build`: compile with `tsc` (TypeScript 7) to `dist/`
+- `npm run build`: compile with `tsc` (TypeScript 7) to `dist/`, then install and build the editor UI (`web/`, to `web/dist`)
+- `npm run dev:web`: Vite dev server for the editor UI on :5173, proxying `/api` to `npm run dev` on :3000
+- `npm --prefix web run typecheck`: `vue-tsc` over the UI and the vendored design system (TypeScript 6; `web/` has its own `package.json` and lockfile because `vue-tsc` can't use the root's TypeScript 7)
+- `npm run fake-embeddings`: stand-in embeddings endpoint on :4010 for local runs without an API key
 - `npm run dev`: run locally with tsx watch (needs Postgres with pgvector and the env vars in `.env.example`)
 - `npm run smoke`: end-to-end test against a running server (`MCP_URL`, `MCP_AUTH_TOKEN`)
 - Type-check scripts (they sit outside the tsconfig `include`): `npx tsc --ignoreConfig --noEmit --module NodeNext --moduleResolution NodeNext --target ES2023 --strict --skipLibCheck --types node scripts/*.ts`
@@ -25,4 +28,6 @@ Remote MCP server (Streamable HTTP, stateless) giving LLMs long-term memory: Pos
 
 - ESM with `.js` import suffixes, small focused modules, terse comments only where they add something.
 - Schema changes go in `migrate()` in `src/db.ts`, and must be idempotent (`IF NOT EXISTS`). It runs on every startup.
+- The editor UI (`web/`) uses `@hendemic/ds` components and functional `--ds-*` tokens only; app CSS is layout. `web/vendor/ds` is a verbatim copy of the design system: don't edit it, re-copy it (see its README).
+- Editor endpoints live under `/api` in `src/web/` and reuse the functions in `src/memories.ts`; input shapes shared with the MCP tools are in `src/schemas.ts`.
 - Never commit secrets. Local secrets live in `.env`, which is gitignored.

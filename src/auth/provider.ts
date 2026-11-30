@@ -33,7 +33,7 @@ const newSecret = () => randomBytes(32).toString("base64url");
 
 const ownerHash = sha256(config.ownerPassword);
 // Hashing first gives equal-length buffers, so the comparison is constant time whatever the input length.
-function isOwnerPassphrase(input: unknown): boolean {
+export function isOwnerPassphrase(input: unknown): boolean {
   return typeof input === "string" && timingSafeEqual(sha256(input), ownerHash);
 }
 

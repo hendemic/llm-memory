@@ -103,6 +103,15 @@ export async function migrate(): Promise<void> {
     await client.query("CREATE INDEX IF NOT EXISTS oauth_tokens_expires_idx ON oauth_tokens (expires_at)");
     await client.query("CREATE INDEX IF NOT EXISTS oauth_tokens_family_idx ON oauth_tokens (family_id)");
 
+    // Editor sign-in sessions, stored as sha256 hashes of the cookie value.
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS web_sessions (
+        token_hash  text PRIMARY KEY,
+        expires_at  timestamptz NOT NULL,
+        created_at  timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");
