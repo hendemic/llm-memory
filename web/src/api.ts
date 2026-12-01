@@ -1,4 +1,5 @@
-import type { Memory, Order, Overview, Scope } from "./types";
+import { ruleParams, type Rule, type Sort } from "./filters";
+import type { Memory, Overview } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -38,17 +39,10 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 export interface MemoryFilter {
   query: string;
-  scope: Scope;
-  tags: string[];
+  /** Incomplete rules are skipped. */
+  rules: Rule[];
   /** Ignored while searching: results come back closest first. */
-  order: Order;
-}
-
-function filterParams(filter: MemoryFilter): URLSearchParams {
-  const params = new URLSearchParams();
-  if (filter.tags.length) params.set("tags", filter.tags.join(","));
-  if (filter.scope !== "all") params.set("core", String(filter.scope === "core"));
-  return params;
+  sort: Sort;
 }
 
 export interface MemoryPage {
@@ -69,14 +63,15 @@ export const api = {
   logout: () => request<{ authenticated: boolean }>("POST", "/logout"),
   overview: () => request<Overview>("GET", "/overview"),
   list(filter: MemoryFilter, limit: number, offset: number) {
-    const params = filterParams(filter);
-    params.set("order", filter.order);
+    const params = ruleParams(filter.rules);
+    params.set("sort", filter.sort.field);
+    params.set("dir", filter.sort.dir);
     params.set("limit", String(limit));
     params.set("offset", String(offset));
     return request<MemoryPage>("GET", `/memories?${params}`);
   },
   search(filter: MemoryFilter) {
-    const params = filterParams(filter);
+    const params = ruleParams(filter.rules);
     params.set("q", filter.query);
     return request<MemoryPage>("GET", `/memories/search?${params}`);
   },

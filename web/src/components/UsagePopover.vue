@@ -10,9 +10,9 @@ const fmt = (n: number) => n.toLocaleString();
 </script>
 
 <template>
-  <DsPopover label="Usage" @update:open="(open: boolean) => open && emit('open')">
+  <DsPopover label="Usage" align="end" @update:open="(open: boolean) => open && emit('open')">
     <template #trigger>
-      <DsButton variant="ghost" size="sm">
+      <DsButton variant="ghost" size="sm" icon-only-below="md" label="Usage">
         <template #icon><Gauge :size="18" :stroke-width="1.75" /></template>
         Usage
       </DsButton>
@@ -41,6 +41,6 @@ const fmt = (n: number) => n.toLocaleString();
 .usage {
   display: grid;
   gap: var(--ds-space-2);
-  min-width: 16rem;
+  min-width: min(16rem, calc(100vw - 4 * var(--ds-space-4)));
 }
 </style>
