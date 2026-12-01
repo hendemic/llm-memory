@@ -335,6 +335,26 @@ async function main(): Promise<void> {
         const forgotten = await call(client, "forget", { id: fresh.id });
         assert(!forgotten.isError, "could not forget the extra memory");
       });
+
+      await step("forget with ids deletes several at once and reports unknown ids", async () => {
+        const made: string[] = [];
+        for (const n of [1, 2]) {
+          const memory = await callOk<MemoryRow>(client, "remember", { content: `Smoke: bulk forget ${n}.`, tags: [tag] });
+          made.push(track(memory).id);
+        }
+        const missing = "00000000-0000-4000-8000-000000000000";
+        const result = await callOk<{ deleted_count: number; not_found: string[] }>(client, "forget", {
+          ids: [...made, missing],
+        });
+        assert(result.deleted_count === 2, `deleted_count: ${result.deleted_count}`);
+        assert(result.not_found.length === 1 && result.not_found[0] === missing, "missing id not reported");
+        const left = await list(client, { tags: [tag] });
+        assert(!left.some((memory) => made.includes(memory.id)), "bulk-forgotten memories are still listed");
+        const both = await call(client, "forget", { id: made[0], ids: made });
+        assert(both.isError === true, "id together with ids should be rejected");
+        const neither = await call(client, "forget", {});
+        assert(neither.isError === true, "forget with no target should be rejected");
+      });
     }
 
     let state: CoreState | undefined;

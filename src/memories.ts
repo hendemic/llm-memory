@@ -251,12 +251,12 @@ export async function deleteMemory(namespace: string, id: string): Promise<boole
   return (rowCount ?? 0) > 0;
 }
 
-export async function deleteMemories(namespace: string, ids: string[]): Promise<number> {
-  const { rowCount } = await pool.query("DELETE FROM memories WHERE namespace = $1 AND id = ANY($2::uuid[])", [
-    namespace,
-    ids,
-  ]);
-  return rowCount ?? 0;
+export async function deleteMemories(namespace: string, ids: string[]): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>(
+    "DELETE FROM memories WHERE namespace = $1 AND id = ANY($2::uuid[]) RETURNING id",
+    [namespace, ids],
+  );
+  return rows.map((row) => row.id);
 }
 
 // Tags don't feed the embedding, so retagging needs no re-embed. Added tags keep their order and aren't duplicated.

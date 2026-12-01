@@ -9,6 +9,7 @@ import {
   deleteMemory,
   listCoreMemories,
   countMemories,
+  deleteMemories,
   listMemories,
   markAllReviewed,
   listTopics,
@@ -271,11 +272,21 @@ export function createServer({ namespace }: ServerOptions): McpServer {
     "forget",
     {
       title: "Forget",
-      description: "Permanently delete a memory by id. Use only when the user wants it deleted.",
-      inputSchema: { id: z.uuid() },
+      description:
+        "Permanently delete memories: one by id, or several at once with ids. Use only when the user wants them " +
+        "deleted. Pass exactly one of id or ids.",
+      inputSchema: {
+        id: z.uuid().optional().describe("The one memory to delete."),
+        ids: z.array(z.uuid()).min(1).max(500).optional().describe("Several memories to delete in one call."),
+      },
       annotations: { destructiveHint: true, idempotentHint: true },
     },
-    async ({ id }) => ((await deleteMemory(namespace, id)) ? json({ deleted: id }) : error(`No memory with id ${id}`)),
+    async ({ id, ids }) => {
+      if ((id === undefined) === (ids === undefined)) return error("Pass exactly one of id or ids.");
+      if (id) return (await deleteMemory(namespace, id)) ? json({ deleted: id }) : error(`No memory with id ${id}`);
+      const deleted = new Set(await deleteMemories(namespace, ids!));
+      return json({ deleted_count: deleted.size, not_found: ids!.filter((each) => !deleted.has(each)) });
+    },
   );
 
   return server;
