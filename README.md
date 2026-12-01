@@ -24,11 +24,12 @@ The service is its own OAuth authorization server, built on the MCP SDK's auth r
 | `list_topics` | `core` (boolean, optional) | List tags in use with memory counts and last-updated times, most used first (up to 200), plus the total and untagged counts. No memory content. Read-only. |
 | `remember` | `content` (string, required), `tags` (string[], default `[]`), `metadata` (object, default `{}`), `core` (boolean, default `false`) | Store a new memory. `core: true` fails with a tool error if it would exceed the core limits. |
 | `recall` | `query` (string, required), `limit` (1-50, default 5), `tags` (string[], optional; match any), `min_similarity` (0-1, default 0.2) | Semantic search over all memories, core and topical; returns matches with a `similarity` score. |
-| `list_memories` | `limit` (1-200, default 20), `offset` (default 0), `tags` (optional; match any), `core` (boolean, optional) | List memories, newest first. `core` filters to core-only or topical-only. |
-| `update_memory` | `id` (uuid, required), `content`, `tags`, `metadata`, `core` (all optional) | Change only the provided fields; new content is re-embedded. Tags and metadata replace existing values. `core` promotes or demotes, subject to the core limits. |
+| `list_memories` | `limit` (1-200, default 20), `offset` (default 0), `tags` (optional; match any), `core` (boolean, optional), `order` (`newest` or `review`, default `newest`), `not_reviewed_in_days` (integer, optional) | List memories, newest first. `core` filters to core-only or topical-only. `order: "review"` lists the least recently reviewed first; `not_reviewed_in_days` keeps only memories not reviewed in that many days. |
+| `update_memory` | `id` (uuid, required), `content`, `tags`, `metadata`, `core` (all optional) | Change only the provided fields; new content is re-embedded and counts as a review. Tags and metadata replace existing values. `core` promotes or demotes, subject to the core limits. |
+| `mark_reviewed` | `ids` (uuid[], 1-100, required) | Record that memories were checked and are still accurate: sets `reviewed_at` to now without changing `updated_at`. Returns `reviewed` and `not_found` ids. |
 | `forget` | `id` (uuid, required) | Permanently delete a memory. Returns an error if the id does not exist. |
 
-Every record includes `core`. The server also sends MCP `instructions` covering when to recall, what to remember, tags, updating rather than duplicating, and the core rule below (see `src/instructions.ts`).
+Every record includes `core` and `reviewed_at`. The server also sends MCP `instructions` covering when to recall, what to remember, tags, updating rather than duplicating, and the core rule below (see `src/instructions.ts`).
 
 **Namespaces are chosen by the server, not the model.** The `namespace` column still partitions memories and every query is scoped to it, but no tool exposes it. Each request uses the `default` pool, set in one place (`createServer({ namespace })` in `src/app.ts`), so separate pools per connector (say, work and personal) can be added later without touching the tools.
 
@@ -68,6 +69,10 @@ Core memories are fetched by a tool call, not embedded in the instructions. clau
 | `PORT` | no | `3000` | HTTP port. |
 
 See `.env.example`.
+
+## Reviewing old memories
+
+Each memory has a `reviewed_at` timestamp: when it was last confirmed still true. `mark_reviewed` sets it, and so does rewriting a memory's content with `update_memory` or in the editor; changing only tags, metadata or `core` does not. It is `null` until one of those happens, and for ordering and the `not_reviewed_in_days` filter a memory that was never reviewed counts from its `created_at`. A review pass is then: `list_memories` with `order: "review"`, check each memory with the user, and call `mark_reviewed`, `update_memory` or `forget` on it. The editor has the same order under "Review due" and a "Mark reviewed" action.
 
 ## Web editor
 

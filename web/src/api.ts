@@ -1,4 +1,4 @@
-import type { Memory, Overview, Scope } from "./types";
+import type { Memory, Order, Overview, Scope } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -40,6 +40,8 @@ export interface MemoryFilter {
   query: string;
   scope: Scope;
   tags: string[];
+  /** Ignored while searching: results come back closest first. */
+  order: Order;
 }
 
 function filterParams(filter: MemoryFilter): URLSearchParams {
@@ -68,6 +70,7 @@ export const api = {
   overview: () => request<Overview>("GET", "/overview"),
   list(filter: MemoryFilter, limit: number, offset: number) {
     const params = filterParams(filter);
+    params.set("order", filter.order);
     params.set("limit", String(limit));
     params.set("offset", String(offset));
     return request<MemoryPage>("GET", `/memories?${params}`);
@@ -81,6 +84,7 @@ export const api = {
   update: (id: string, changes: Partial<MemoryInput>) => request<Memory>("PATCH", `/memories/${id}`, changes),
   remove: (id: string) => request<{ deleted: string }>("DELETE", `/memories/${id}`),
   bulkDelete: (ids: string[]) => request<{ affected: number }>("POST", "/memories/bulk", { action: "delete", ids }),
+  markReviewed: (ids: string[]) => request<{ affected: number }>("POST", "/memories/bulk", { action: "review", ids }),
   bulkRetag: (ids: string[], add: string[], remove: string[]) =>
     request<{ affected: number }>("POST", "/memories/bulk", { action: "retag", ids, add, remove }),
 };

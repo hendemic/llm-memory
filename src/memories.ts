@@ -15,10 +15,35 @@ export interface Memory {
   core: boolean;
   created_at: Date;
   updated_at: Date;
+  // Last confirmed still true: set by markReviewed and by content rewrites. Null if neither has happened.
+  reviewed_at: Date | null;
   similarity?: number;
 }
 
-const COLUMNS = "id, content, tags, metadata, core, created_at, updated_at";
+const COLUMNS = "id, content, tags, metadata, core, created_at, updated_at, reviewed_at";
+
+// A memory never reviewed counts as last checked when it was written.
+const LAST_CHECKED = "COALESCE(reviewed_at, created_at)";
+
+export type MemoryOrder = "newest" | "review";
+
+// Shared by listing and counting so a page and its total always agree.
+interface MemoryFilter {
+  namespace: string;
+  tags?: string[];
+  core?: boolean;
+  // Only memories last checked more than this many days ago.
+  notReviewedInDays?: number;
+}
+
+const FILTER_SQL = `namespace = $1
+       AND ($2::text[] IS NULL OR tags && $2::text[])
+       AND ($3::boolean IS NULL OR core = $3::boolean)
+       AND ($4::int IS NULL OR ${LAST_CHECKED} < now() - make_interval(days => $4::int))`;
+
+function filterParams(filter: MemoryFilter): unknown[] {
+  return [filter.namespace, filter.tags ?? null, filter.core ?? null, filter.notReviewedInDays ?? null];
+}
 
 // Serializes core-budget checks per namespace (two-key advisory lock, separate from the migration lock).
 const CORE_LOCK_ID = 727_002;
@@ -92,32 +117,25 @@ export async function searchMemories(input: {
   return rows;
 }
 
-export async function listMemories(input: {
-  namespace: string;
-  limit: number;
-  offset: number;
-  tags?: string[];
-  core?: boolean;
-}): Promise<Memory[]> {
+export async function listMemories(
+  input: MemoryFilter & { limit: number; offset: number; order?: MemoryOrder },
+): Promise<Memory[]> {
+  // "review": least recently checked first, so the memories most likely to be out of date lead.
+  const orderBy = input.order === "review" ? `${LAST_CHECKED}, created_at` : "created_at DESC";
   const { rows } = await pool.query<Memory>(
     `SELECT ${COLUMNS} FROM memories
-     WHERE namespace = $1
-       AND ($2::text[] IS NULL OR tags && $2::text[])
-       AND ($3::boolean IS NULL OR core = $3::boolean)
-     ORDER BY created_at DESC
-     LIMIT $4 OFFSET $5`,
-    [input.namespace, input.tags ?? null, input.core ?? null, input.limit, input.offset],
+     WHERE ${FILTER_SQL}
+     ORDER BY ${orderBy}
+     LIMIT $5 OFFSET $6`,
+    [...filterParams(input), input.limit, input.offset],
   );
   return rows;
 }
 
-export async function countMemories(input: { namespace: string; tags?: string[]; core?: boolean }): Promise<number> {
+export async function countMemories(input: MemoryFilter): Promise<number> {
   const { rows } = await pool.query<{ count: number }>(
-    `SELECT count(*)::int AS count FROM memories
-     WHERE namespace = $1
-       AND ($2::text[] IS NULL OR tags && $2::text[])
-       AND ($3::boolean IS NULL OR core = $3::boolean)`,
-    [input.namespace, input.tags ?? null, input.core ?? null],
+    `SELECT count(*)::int AS count FROM memories WHERE ${FILTER_SQL}`,
+    filterParams(input),
   );
   return rows[0].count;
 }
@@ -182,6 +200,8 @@ export async function updateMemory(input: {
          tags       = COALESCE($5, tags),
          metadata   = COALESCE($6, metadata),
          core       = COALESCE($7::boolean, core),
+         -- Rewriting the content is itself a review.
+         reviewed_at = CASE WHEN $3::text IS NULL THEN reviewed_at ELSE now() END,
          updated_at = now()
        WHERE id = $1 AND namespace = $2
        RETURNING ${COLUMNS}`,
@@ -250,4 +270,13 @@ export async function retagMemories(input: {
     [input.namespace, input.ids, input.add, input.remove],
   );
   return rowCount ?? 0;
+}
+
+// Stamps memories as confirmed still true. Leaves updated_at alone: nothing about the memory changed.
+export async function markReviewed(namespace: string, ids: string[]): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>(
+    "UPDATE memories SET reviewed_at = now() WHERE namespace = $1 AND id = ANY($2::uuid[]) RETURNING id",
+    [namespace, ids],
+  );
+  return rows.map((row) => row.id);
 }

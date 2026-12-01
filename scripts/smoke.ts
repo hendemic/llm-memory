@@ -17,6 +17,7 @@ const EXPECTED_TOOLS = [
   "recall",
   "list_memories",
   "update_memory",
+  "mark_reviewed",
   "forget",
 ];
 // remember/update_memory reject content longer than this, so a cap above it can't be hit by one memory.
@@ -78,6 +79,8 @@ interface MemoryRow {
   content: string;
   tags: string[];
   core: boolean;
+  updated_at: string;
+  reviewed_at: string | null;
   namespace?: string;
   similarity?: number;
 }
@@ -197,6 +200,7 @@ async function main(): Promise<void> {
       );
       assert(typeof memory.id === "string" && memory.id.length > 0, "no id in response");
       assert(memory.core === false, `expected core false, got ${memory.core}`);
+      assert(memory.reviewed_at === null, `new memory should be unreviewed, got ${memory.reviewed_at}`);
       assert(!("namespace" in memory), "record should not expose namespace");
       topicalId = memory.id;
       return `id ${memory.id}`;
@@ -251,6 +255,48 @@ async function main(): Promise<void> {
         assert(updated.id === id, "returned a different id");
         assert(updated.content.includes("Rex"), `content not updated: ${updated.content}`);
         assert(updated.core === false, "update should not change core");
+        assert(updated.reviewed_at !== null, "a content rewrite should count as a review");
+      });
+
+      await step("update_memory without content leaves reviewed_at alone", async () => {
+        const before = (await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] }))[0];
+        const retagged = await callOk<MemoryRow>(client, "update_memory", { id, tags: [tag, `${tag}-extra`] });
+        assert(retagged.reviewed_at === before.reviewed_at, "retag changed reviewed_at");
+        assert(retagged.updated_at !== before.updated_at, "retag should bump updated_at");
+      });
+
+      await step("mark_reviewed stamps reviewed_at, leaves updated_at, reports unknown ids", async () => {
+        const before = (await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] }))[0];
+        const missing = "00000000-0000-4000-8000-000000000000";
+        const result = await callOk<{ reviewed: string[]; not_found: string[] }>(client, "mark_reviewed", {
+          ids: [id, missing],
+        });
+        assert(result.reviewed.length === 1 && result.reviewed[0] === id, `reviewed: ${JSON.stringify(result.reviewed)}`);
+        assert(result.not_found.length === 1 && result.not_found[0] === missing, "missing id not reported");
+        const after = (await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] }))[0];
+        assert(after.updated_at === before.updated_at, "mark_reviewed changed updated_at");
+        assert(
+          after.reviewed_at !== null && before.reviewed_at !== null && after.reviewed_at > before.reviewed_at,
+          `reviewed_at did not advance: ${before.reviewed_at} -> ${after.reviewed_at}`,
+        );
+      });
+
+      await step("list_memories order=review lists the least recently checked first", async () => {
+        const fresh = track(
+          await callOk<MemoryRow>(client, "remember", { content: "Smoke: a newer, never-reviewed memory.", tags: [tag] }),
+        );
+        const newest = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] });
+        assert(newest[0].id === fresh.id, "default order should be newest first");
+        // The first memory was reviewed before the fresh one existed; an unreviewed memory counts from its creation.
+        const review = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], order: "review" });
+        assert(review.length === 2 && review[0].id === id && review[1].id === fresh.id, "unexpected review order");
+        await callOk(client, "mark_reviewed", { ids: [id] });
+        const again = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], order: "review" });
+        assert(again[0].id === fresh.id && again[1].id === id, "reviewing a memory should move it to the back");
+        const stale = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], not_reviewed_in_days: 1 });
+        assert(stale.length === 0, `not_reviewed_in_days=1 should exclude just-reviewed memories, got ${stale.length}`);
+        const forgotten = await call(client, "forget", { id: fresh.id });
+        assert(!forgotten.isError, "could not forget the extra memory");
       });
     }
 

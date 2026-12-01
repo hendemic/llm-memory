@@ -10,6 +10,7 @@ import {
   listCoreMemories,
   listMemories,
   listTopics,
+  markReviewed,
   searchMemories,
   updateMemory,
 } from "./memories.js";
@@ -135,16 +136,31 @@ export function createServer({ namespace }: ServerOptions): McpServer {
     "list_memories",
     {
       title: "List memories",
-      description: "List stored memories, newest first. Use for browsing rather than searching.",
+      description:
+        "List stored memories, newest first by default. Use for browsing rather than searching. To audit for " +
+        "out-of-date memories, pass order='review': each record's reviewed_at says when it was last confirmed " +
+        "still true (null if never; its created_at then stands in).",
       inputSchema: {
         limit: z.number().int().min(1).max(200).default(20),
         offset: z.number().int().min(0).default(0),
         tags: tags.optional().describe("If given, only return memories having at least one of these tags."),
         core: z.boolean().optional().describe("If given, only core (true) or only topical (false) memories."),
+        order: z
+          .enum(["newest", "review"])
+          .default("newest")
+          .describe("'newest': most recently created first. 'review': least recently reviewed first."),
+        not_reviewed_in_days: z
+          .number()
+          .int()
+          .min(1)
+          .max(36_500)
+          .optional()
+          .describe("If given, only memories not reviewed (or, if never reviewed, not created) in the last N days."),
       },
       annotations: { readOnlyHint: true },
     },
-    async (args) => json(await listMemories({ ...args, namespace })),
+    async ({ not_reviewed_in_days, ...args }) =>
+      json(await listMemories({ ...args, namespace, notReviewedInDays: not_reviewed_in_days })),
   );
 
   server.registerTool(
@@ -153,7 +169,8 @@ export function createServer({ namespace }: ServerOptions): McpServer {
       title: "Update memory",
       description:
         "Change an existing memory by id, e.g. when a stored fact changes, instead of saving a duplicate. Only the " +
-        "fields provided change; new content is re-embedded. Also promotes a memory to core or demotes it to topical.",
+        "fields provided change; new content is re-embedded and counts as a review (sets reviewed_at). Also promotes " +
+        "a memory to core or demotes it to topical.",
       inputSchema: {
         id: z.uuid(),
         content: content.optional(),
@@ -171,6 +188,24 @@ export function createServer({ namespace }: ServerOptions): McpServer {
         const memory = await updateMemory({ ...args, namespace });
         return memory ? json(memory) : error(`No memory with id ${args.id}`);
       }),
+  );
+
+  server.registerTool(
+    "mark_reviewed",
+    {
+      title: "Mark reviewed",
+      description:
+        "Record that memories were checked and are still accurate, without changing them: sets reviewed_at to now. " +
+        "Use during a review of older memories, after the user confirms a memory still holds. If a memory is wrong, " +
+        "fix it with update_memory (which also counts as a review) or remove it with forget instead.",
+      inputSchema: { ids: z.array(z.uuid()).min(1).max(100).describe("Ids of the memories confirmed still accurate.") },
+      annotations: { idempotentHint: true },
+    },
+    async ({ ids }) => {
+      const reviewed = await markReviewed(namespace, ids);
+      const found = new Set(reviewed);
+      return json({ reviewed, not_found: ids.filter((id) => !found.has(id)) });
+    },
   );
 
   server.registerTool(

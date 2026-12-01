@@ -6,6 +6,8 @@ export interface Memory {
   core: boolean;
   created_at: string;
   updated_at: string;
+  /** Last confirmed still true; null if never reviewed or rewritten. */
+  reviewed_at: string | null;
   /** Only on search results. */
   similarity?: number;
 }
@@ -23,3 +25,4 @@ export interface Overview {
 }
 
 export type Scope = "all" | "core" | "topical";
+export type Order = "newest" | "review";
