@@ -471,6 +471,7 @@ async function signOut() {
 /* The selection bar takes the list heading's place while rows are selected, so it needs no band of its own. */
 .memories__head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .memories__head > * {
@@ -484,6 +485,20 @@ async function signOut() {
 
 .memories__selection > .ds-selection-bar {
   pointer-events: auto;
+}
+
+/* On a phone the bulk actions wrap instead of pushing the page sideways. */
+.memories__selection .ds-selection-bar {
+  flex-wrap: wrap;
+}
+
+.memories__selection .ds-selection-bar__actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+.memories__list-head[inert] {
+  visibility: hidden;
 }
 
 .memories__list-info,
