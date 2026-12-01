@@ -311,27 +311,29 @@ async function signOut() {
     </section>
 
     <div class="memories__results">
-      <DsSelectionBar :count="selected.size" @clear="selected = new Set()">
-        <template #actions>
-          <DsButton size="sm" @click="markReviewed(selectedMemories)">Mark reviewed</DsButton>
-          <DsButton size="sm" @click="openTags('add')">Add tags</DsButton>
-          <DsButton size="sm" :disabled="!selectedTags.length" @click="openTags('remove')">Remove tags</DsButton>
-          <DsButton size="sm" variant="destructive" @click="askDelete(selectedMemories)">Delete</DsButton>
-        </template>
-      </DsSelectionBar>
-      <div class="memories__list-head">
-        <div class="memories__list-info">
-          <DsCheckbox v-if="memories.length && !loadError" :model-value="allSelected" @update:model-value="toggleAll">
-            Select all shown
-          </DsCheckbox>
-          <span v-if="!loadError && (!loading || memories.length)" class="memories__summary">{{ summary }}</span>
-        </div>
-        <div class="memories__list-actions">
-          <DsSegmentedControl v-model="order" :items="orders" size="sm" label="Sort" />
-          <DsButton variant="primary" size="sm" icon-only-below="md" @click="openEditor(null)">
-            <template #icon><Plus :size="18" :stroke-width="1.75" /></template>
-            New memory
-          </DsButton>
+      <div class="memories__head">
+        <DsSelectionBar class="memories__selection" :count="selected.size" @clear="selected = new Set()">
+          <template #actions>
+            <DsButton size="sm" @click="markReviewed(selectedMemories)">Mark reviewed</DsButton>
+            <DsButton size="sm" @click="openTags('add')">Add tags</DsButton>
+            <DsButton size="sm" :disabled="!selectedTags.length" @click="openTags('remove')">Remove tags</DsButton>
+            <DsButton size="sm" variant="destructive" @click="askDelete(selectedMemories)">Delete</DsButton>
+          </template>
+        </DsSelectionBar>
+        <div class="memories__list-head" :inert="selected.size > 0">
+          <div class="memories__list-info">
+            <DsCheckbox v-if="memories.length && !loadError" :model-value="allSelected" @update:model-value="toggleAll">
+              Select all shown
+            </DsCheckbox>
+            <span v-if="!loadError && (!loading || memories.length)" class="memories__summary">{{ summary }}</span>
+          </div>
+          <div class="memories__list-actions">
+            <DsSegmentedControl v-model="order" :items="orders" size="sm" label="Sort" />
+            <DsButton variant="primary" size="sm" icon-only-below="md" @click="openEditor(null)">
+              <template #icon><Plus :size="18" :stroke-width="1.75" /></template>
+              New memory
+            </DsButton>
+          </div>
         </div>
       </div>
 
@@ -464,6 +466,24 @@ async function signOut() {
     flex: 1 1 100%;
     justify-content: space-between;
   }
+}
+
+/* The selection bar takes the list heading's place while rows are selected, so it needs no band of its own. */
+.memories__head {
+  display: grid;
+}
+
+.memories__head > * {
+  grid-area: 1 / 1;
+}
+
+.memories__selection {
+  z-index: 1;
+  pointer-events: none;
+}
+
+.memories__selection > .ds-selection-bar {
+  pointer-events: auto;
 }
 
 .memories__list-info,
