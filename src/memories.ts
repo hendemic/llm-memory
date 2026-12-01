@@ -34,15 +34,24 @@ interface MemoryFilter {
   core?: boolean;
   // Only memories last checked more than this many days ago.
   notReviewedInDays?: number;
+  // Only memories last checked before this moment.
+  notReviewedSince?: Date;
 }
 
 const FILTER_SQL = `namespace = $1
        AND ($2::text[] IS NULL OR tags && $2::text[])
        AND ($3::boolean IS NULL OR core = $3::boolean)
-       AND ($4::int IS NULL OR ${LAST_CHECKED} < now() - make_interval(days => $4::int))`;
+       AND ($4::int IS NULL OR ${LAST_CHECKED} < now() - make_interval(days => $4::int))
+       AND ($5::timestamptz IS NULL OR ${LAST_CHECKED} < $5::timestamptz)`;
 
 function filterParams(filter: MemoryFilter): unknown[] {
-  return [filter.namespace, filter.tags ?? null, filter.core ?? null, filter.notReviewedInDays ?? null];
+  return [
+    filter.namespace,
+    filter.tags ?? null,
+    filter.core ?? null,
+    filter.notReviewedInDays ?? null,
+    filter.notReviewedSince ?? null,
+  ];
 }
 
 // Serializes core-budget checks per namespace (two-key advisory lock, separate from the migration lock).
@@ -126,7 +135,7 @@ export async function listMemories(
     `SELECT ${COLUMNS} FROM memories
      WHERE ${FILTER_SQL}
      ORDER BY ${orderBy}
-     LIMIT $5 OFFSET $6`,
+     LIMIT $6 OFFSET $7`,
     [...filterParams(input), input.limit, input.offset],
   );
   return rows;
@@ -242,12 +251,12 @@ export async function deleteMemory(namespace: string, id: string): Promise<boole
   return (rowCount ?? 0) > 0;
 }
 
-export async function deleteMemories(namespace: string, ids: string[]): Promise<number> {
-  const { rowCount } = await pool.query("DELETE FROM memories WHERE namespace = $1 AND id = ANY($2::uuid[])", [
-    namespace,
-    ids,
-  ]);
-  return rowCount ?? 0;
+export async function deleteMemories(namespace: string, ids: string[]): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>(
+    "DELETE FROM memories WHERE namespace = $1 AND id = ANY($2::uuid[]) RETURNING id",
+    [namespace, ids],
+  );
+  return rows.map((row) => row.id);
 }
 
 // Tags don't feed the embedding, so retagging needs no re-embed. Added tags keep their order and aren't duplicated.
@@ -279,4 +288,14 @@ export async function markReviewed(namespace: string, ids: string[]): Promise<st
     [namespace, ids],
   );
   return rows.map((row) => row.id);
+}
+
+// Stamps every memory matching the filter, minus the exceptions: the cheap way to close out a review pass.
+export async function markAllReviewed(input: MemoryFilter & { exceptIds?: string[] }): Promise<number> {
+  const { rowCount } = await pool.query(
+    `UPDATE memories SET reviewed_at = now()
+     WHERE ${FILTER_SQL} AND NOT (id = ANY($6::uuid[]))`,
+    [...filterParams(input), input.exceptIds ?? []],
+  );
+  return rowCount ?? 0;
 }

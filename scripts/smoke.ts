@@ -74,6 +74,15 @@ async function callOk<T>(client: Client, name: string, args: Record<string, unkn
   return JSON.parse(textOf(result)) as T;
 }
 
+interface MemoryPage {
+  total: number;
+  memories: MemoryRow[];
+}
+
+async function list(client: Client, args: Record<string, unknown>): Promise<MemoryRow[]> {
+  return (await callOk<MemoryPage>(client, "list_memories", args)).memories;
+}
+
 interface MemoryRow {
   id: string;
   content: string;
@@ -223,11 +232,11 @@ async function main(): Promise<void> {
       });
 
       await step("list_memories filtered by tag and core", async () => {
-        const all = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] });
+        const all = await list(client, { tags: [tag] });
         assert(all.length === 1 && all[0].id === id, `tag only: expected exactly [${id}], got ${all.length} row(s)`);
-        const topical = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], core: false });
+        const topical = await list(client, { tags: [tag], core: false });
         assert(topical.length === 1 && topical[0].id === id, `core=false: got ${topical.length} row(s)`);
-        const core = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], core: true });
+        const core = await list(client, { tags: [tag], core: true });
         assert(core.length === 0, `core=true: expected none, got ${core.length}`);
       });
 
@@ -259,21 +268,21 @@ async function main(): Promise<void> {
       });
 
       await step("update_memory without content leaves reviewed_at alone", async () => {
-        const before = (await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] }))[0];
+        const before = (await list(client, { tags: [tag] }))[0];
         const retagged = await callOk<MemoryRow>(client, "update_memory", { id, tags: [tag, `${tag}-extra`] });
         assert(retagged.reviewed_at === before.reviewed_at, "retag changed reviewed_at");
         assert(retagged.updated_at !== before.updated_at, "retag should bump updated_at");
       });
 
       await step("mark_reviewed stamps reviewed_at, leaves updated_at, reports unknown ids", async () => {
-        const before = (await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] }))[0];
+        const before = (await list(client, { tags: [tag] }))[0];
         const missing = "00000000-0000-4000-8000-000000000000";
-        const result = await callOk<{ reviewed: string[]; not_found: string[] }>(client, "mark_reviewed", {
+        const result = await callOk<{ reviewed_count: number; not_found: string[] }>(client, "mark_reviewed", {
           ids: [id, missing],
         });
-        assert(result.reviewed.length === 1 && result.reviewed[0] === id, `reviewed: ${JSON.stringify(result.reviewed)}`);
+        assert(result.reviewed_count === 1, `reviewed_count: ${result.reviewed_count}`);
         assert(result.not_found.length === 1 && result.not_found[0] === missing, "missing id not reported");
-        const after = (await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] }))[0];
+        const after = (await list(client, { tags: [tag] }))[0];
         assert(after.updated_at === before.updated_at, "mark_reviewed changed updated_at");
         assert(
           after.reviewed_at !== null && before.reviewed_at !== null && after.reviewed_at > before.reviewed_at,
@@ -285,18 +294,66 @@ async function main(): Promise<void> {
         const fresh = track(
           await callOk<MemoryRow>(client, "remember", { content: "Smoke: a newer, never-reviewed memory.", tags: [tag] }),
         );
-        const newest = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag] });
+        const newest = await list(client, { tags: [tag] });
         assert(newest[0].id === fresh.id, "default order should be newest first");
         // The first memory was reviewed before the fresh one existed; an unreviewed memory counts from its creation.
-        const review = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], order: "review" });
+        const review = await list(client, { tags: [tag], order: "review" });
         assert(review.length === 2 && review[0].id === id && review[1].id === fresh.id, "unexpected review order");
         await callOk(client, "mark_reviewed", { ids: [id] });
-        const again = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], order: "review" });
+        const again = await list(client, { tags: [tag], order: "review" });
         assert(again[0].id === fresh.id && again[1].id === id, "reviewing a memory should move it to the back");
-        const stale = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], not_reviewed_in_days: 1 });
+        const stale = await list(client, { tags: [tag], not_reviewed_in_days: 1 });
         assert(stale.length === 0, `not_reviewed_in_days=1 should exclude just-reviewed memories, got ${stale.length}`);
+
+        // A review pass: everything not checked since the pass started, closed out in one call.
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const since = new Date().toISOString();
+        const pending = await callOk<MemoryPage>(client, "list_memories", {
+          tags: [tag],
+          not_reviewed_since: since,
+          limit: 1,
+        });
+        assert(pending.total === 2 && pending.memories.length === 1, `total should ignore limit, got ${pending.total}`);
+        const most = await callOk<{ reviewed_count: number }>(client, "mark_reviewed", {
+          all_matching: { tags: [tag], not_reviewed_since: since },
+          except_ids: [fresh.id],
+        });
+        assert(most.reviewed_count === 1, `all_matching with except_ids marked ${most.reviewed_count}`);
+        const left = await list(client, { tags: [tag], not_reviewed_since: since });
+        assert(left.length === 1 && left[0].id === fresh.id, "the excepted memory should still be pending");
+        const rest = await callOk<{ reviewed_count: number }>(client, "mark_reviewed", { all_matching: { tags: [tag] } });
+        assert(rest.reviewed_count === 2, `all_matching by tag marked ${rest.reviewed_count}`);
+        const done = await callOk<MemoryPage>(client, "list_memories", { tags: [tag], not_reviewed_since: since });
+        assert(done.total === 0, `nothing should be pending, got ${done.total}`);
+        const both = await call(client, "mark_reviewed", { ids: [id], all_matching: {} });
+        assert(both.isError === true, "ids together with all_matching should be rejected");
+        const neither = await call(client, "mark_reviewed", {});
+        assert(neither.isError === true, "mark_reviewed with no target should be rejected");
+        const badDate = await call(client, "list_memories", { not_reviewed_since: "last tuesday" });
+        assert(badDate.isError === true, "an unparseable date should be rejected");
+
         const forgotten = await call(client, "forget", { id: fresh.id });
         assert(!forgotten.isError, "could not forget the extra memory");
+      });
+
+      await step("forget with ids deletes several at once and reports unknown ids", async () => {
+        const made: string[] = [];
+        for (const n of [1, 2]) {
+          const memory = await callOk<MemoryRow>(client, "remember", { content: `Smoke: bulk forget ${n}.`, tags: [tag] });
+          made.push(track(memory).id);
+        }
+        const missing = "00000000-0000-4000-8000-000000000000";
+        const result = await callOk<{ deleted_count: number; not_found: string[] }>(client, "forget", {
+          ids: [...made, missing],
+        });
+        assert(result.deleted_count === 2, `deleted_count: ${result.deleted_count}`);
+        assert(result.not_found.length === 1 && result.not_found[0] === missing, "missing id not reported");
+        const left = await list(client, { tags: [tag] });
+        assert(!left.some((memory) => made.includes(memory.id)), "bulk-forgotten memories are still listed");
+        const both = await call(client, "forget", { id: made[0], ids: made });
+        assert(both.isError === true, "id together with ids should be rejected");
+        const neither = await call(client, "forget", {});
+        assert(neither.isError === true, "forget with no target should be rejected");
       });
     }
 
@@ -332,7 +389,7 @@ async function main(): Promise<void> {
         await step("core memory appears in load_core_memories and list_memories core=true", async () => {
           const loaded = await callOk<CoreState>(client, "load_core_memories", {});
           assert(loaded.core_memories.some((m) => m.id === id), "not in load_core_memories");
-          const listed = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], core: true });
+          const listed = await list(client, { tags: [tag], core: true });
           assert(listed.length === 1 && listed[0].id === id, `list core=true: got ${listed.length} row(s)`);
         });
 
@@ -363,7 +420,7 @@ async function main(): Promise<void> {
 
       await step("remember core=true over the cap returns isError and saves nothing", async () => {
         const result = await call(client, "remember", { content: oversized, tags: [tag], core: true });
-        const listed = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], limit: 200 });
+        const listed = await list(client, { tags: [tag], limit: 200 });
         listed.forEach(track);
         assert(result.isError === true, `expected isError, got: ${textOf(result).slice(0, 200)}`);
         const text = textOf(result);
@@ -377,7 +434,7 @@ async function main(): Promise<void> {
         await step("update_memory promotion over the cap returns isError and changes nothing", async () => {
           const result = await call(client, "update_memory", { id, content: oversized, core: true });
           assert(result.isError === true, `expected isError, got: ${textOf(result).slice(0, 200)}`);
-          const topical = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], core: false, limit: 200 });
+          const topical = await list(client, { tags: [tag], core: false, limit: 200 });
           const after = topical.find((m) => m.id === id);
           assert(after !== undefined, "memory is no longer topical after a rejected promotion");
           assert(after.content.includes("Rex"), "content changed despite the rejected update");
@@ -407,7 +464,7 @@ async function main(): Promise<void> {
 // Deletes everything this run created: tracked ids plus anything carrying the run tag.
 async function cleanup(client: Client, tag: string, created: Set<string>): Promise<void> {
   try {
-    const listed = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], limit: 200 });
+    const listed = await list(client, { tags: [tag], limit: 200 });
     listed.forEach((m) => created.add(m.id));
   } catch (err) {
     console.log(`WARN  cleanup could not list tag ${tag}: ${err instanceof Error ? err.message : err}`);
@@ -422,7 +479,7 @@ async function cleanup(client: Client, tag: string, created: Set<string>): Promi
   }
   // A leaked core memory would load into every real session, so check explicitly.
   await step("cleanup left no smoke memories behind", async () => {
-    const left = await callOk<MemoryRow[]>(client, "list_memories", { tags: [tag], limit: 200 });
+    const left = await list(client, { tags: [tag], limit: 200 });
     const core = await callOk<CoreState>(client, "load_core_memories", {});
     const leakedCore = core.core_memories.filter((m) => m.tags.includes(tag) || m.content.includes(tag));
     assert(

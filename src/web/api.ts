@@ -171,7 +171,7 @@ export function webApiRouter(): Router {
   router.post("/memories/bulk", async (req, res) => {
     const body = bulkBody.parse(req.body);
     let affected: number;
-    if (body.action === "delete") affected = await deleteMemories(namespace, body.ids);
+    if (body.action === "delete") affected = (await deleteMemories(namespace, body.ids)).length;
     else if (body.action === "review") affected = (await markReviewed(namespace, body.ids)).length;
     else affected = await retagMemories({ namespace, ids: body.ids, add: body.add, remove: body.remove });
     res.json({ affected });

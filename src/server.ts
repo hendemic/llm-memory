@@ -8,7 +8,10 @@ import {
   createMemory,
   deleteMemory,
   listCoreMemories,
+  countMemories,
+  deleteMemories,
   listMemories,
+  markAllReviewed,
   listTopics,
   markReviewed,
   searchMemories,
@@ -19,6 +22,30 @@ import { content, metadata, tags } from "./schemas.js";
 const CORE_RULE =
   "Set core=true only if the user explicitly asked for this to always be remembered or loaded every session, " +
   "or you asked and they agreed; you may suggest it for lasting, broadly relevant facts.";
+
+const notReviewedInDays = z
+  .number()
+  .int()
+  .min(1)
+  .max(36_500)
+  .optional()
+  .describe("Only memories not reviewed (or, if never reviewed, not created) in the last N days.");
+
+const notReviewedSince = z
+  .string()
+  .refine((value) => !Number.isNaN(Date.parse(value)), "Not a date: use ISO 8601, e.g. 2026-01-31")
+  .optional()
+  .describe(
+    "Only memories not reviewed (or, if never reviewed, not created) since this ISO 8601 date or date-time, " +
+      "e.g. '2026-01-31'. Pass the time a review pass started to list what the pass has not covered yet.",
+  );
+
+function reviewFilter(input: { not_reviewed_in_days?: number; not_reviewed_since?: string }) {
+  return {
+    notReviewedInDays: input.not_reviewed_in_days,
+    notReviewedSince: input.not_reviewed_since ? new Date(input.not_reviewed_since) : undefined,
+  };
+}
 
 function json(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
@@ -137,9 +164,11 @@ export function createServer({ namespace }: ServerOptions): McpServer {
     {
       title: "List memories",
       description:
-        "List stored memories, newest first by default. Use for browsing rather than searching. To audit for " +
-        "out-of-date memories, pass order='review': each record's reviewed_at says when it was last confirmed " +
-        "still true (null if never; its created_at then stands in).",
+        "List stored memories, newest first by default. Use for browsing rather than searching. Returns " +
+        "{ total, memories }, where total counts every memory matching the filters, not just this page. To audit " +
+        "for out-of-date memories, pass order='review' with not_reviewed_since or not_reviewed_in_days and a large " +
+        "limit: each record's reviewed_at says when it was last confirmed still true (null if never; its " +
+        "created_at then stands in).",
       inputSchema: {
         limit: z.number().int().min(1).max(200).default(20),
         offset: z.number().int().min(0).default(0),
@@ -149,18 +178,16 @@ export function createServer({ namespace }: ServerOptions): McpServer {
           .enum(["newest", "review"])
           .default("newest")
           .describe("'newest': most recently created first. 'review': least recently reviewed first."),
-        not_reviewed_in_days: z
-          .number()
-          .int()
-          .min(1)
-          .max(36_500)
-          .optional()
-          .describe("If given, only memories not reviewed (or, if never reviewed, not created) in the last N days."),
+        not_reviewed_in_days: notReviewedInDays,
+        not_reviewed_since: notReviewedSince,
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ not_reviewed_in_days, ...args }) =>
-      json(await listMemories({ ...args, namespace, notReviewedInDays: not_reviewed_in_days })),
+    async ({ not_reviewed_in_days, not_reviewed_since, ...args }) => {
+      const filter = { ...args, namespace, ...reviewFilter({ not_reviewed_in_days, not_reviewed_since }) };
+      const [total, memories] = await Promise.all([countMemories(filter), listMemories(filter)]);
+      return json({ total, memories });
+    },
   );
 
   server.registerTool(
@@ -196,15 +223,48 @@ export function createServer({ namespace }: ServerOptions): McpServer {
       title: "Mark reviewed",
       description:
         "Record that memories were checked and are still accurate, without changing them: sets reviewed_at to now. " +
-        "Use during a review of older memories, after the user confirms a memory still holds. If a memory is wrong, " +
-        "fix it with update_memory (which also counts as a review) or remove it with forget instead.",
-      inputSchema: { ids: z.array(z.uuid()).min(1).max(100).describe("Ids of the memories confirmed still accurate.") },
+        "Pass either ids, or all_matching to mark every memory matching a filter in one call. To close out a review " +
+        "pass cheaply: fix wrong memories with update_memory (new content also counts as a review) or forget, then " +
+        "call this once with all_matching using the same filter you listed with, and except_ids for any memories " +
+        "left undecided. With all_matching, only mark memories you have actually read: reuse the listing's filter " +
+        "and make sure you paged through its whole total.",
+      inputSchema: {
+        ids: z.array(z.uuid()).min(1).max(500).optional().describe("Ids of the memories confirmed still accurate."),
+        all_matching: z
+          .object({
+            tags: tags.optional().describe("Only memories having at least one of these tags."),
+            core: z.boolean().optional().describe("Only core (true) or only topical (false) memories."),
+            not_reviewed_in_days: notReviewedInDays,
+            not_reviewed_since: notReviewedSince,
+          })
+          .strict()
+          .optional()
+          .describe("Mark every memory matching these filters instead of naming ids. {} means every memory."),
+        except_ids: z
+          .array(z.uuid())
+          .max(500)
+          .optional()
+          .describe("With all_matching: ids to leave unmarked, e.g. memories still awaiting the user's decision."),
+      },
       annotations: { idempotentHint: true },
     },
-    async ({ ids }) => {
-      const reviewed = await markReviewed(namespace, ids);
-      const found = new Set(reviewed);
-      return json({ reviewed, not_found: ids.filter((id) => !found.has(id)) });
+    async ({ ids, all_matching, except_ids }) => {
+      if ((ids === undefined) === (all_matching === undefined)) {
+        return error("Pass exactly one of ids or all_matching.");
+      }
+      if (ids) {
+        if (except_ids) return error("except_ids only applies with all_matching.");
+        const found = new Set(await markReviewed(namespace, ids));
+        return json({ reviewed_count: found.size, not_found: ids.filter((id) => !found.has(id)) });
+      }
+      const { not_reviewed_in_days, not_reviewed_since, ...rest } = all_matching!;
+      const reviewed_count = await markAllReviewed({
+        ...rest,
+        namespace,
+        ...reviewFilter({ not_reviewed_in_days, not_reviewed_since }),
+        exceptIds: except_ids,
+      });
+      return json({ reviewed_count });
     },
   );
 
@@ -212,11 +272,21 @@ export function createServer({ namespace }: ServerOptions): McpServer {
     "forget",
     {
       title: "Forget",
-      description: "Permanently delete a memory by id. Use only when the user wants it deleted.",
-      inputSchema: { id: z.uuid() },
+      description:
+        "Permanently delete memories: one by id, or several at once with ids. Use only when the user wants them " +
+        "deleted. Pass exactly one of id or ids.",
+      inputSchema: {
+        id: z.uuid().optional().describe("The one memory to delete."),
+        ids: z.array(z.uuid()).min(1).max(500).optional().describe("Several memories to delete in one call."),
+      },
       annotations: { destructiveHint: true, idempotentHint: true },
     },
-    async ({ id }) => ((await deleteMemory(namespace, id)) ? json({ deleted: id }) : error(`No memory with id ${id}`)),
+    async ({ id, ids }) => {
+      if ((id === undefined) === (ids === undefined)) return error("Pass exactly one of id or ids.");
+      if (id) return (await deleteMemory(namespace, id)) ? json({ deleted: id }) : error(`No memory with id ${id}`);
+      const deleted = new Set(await deleteMemories(namespace, ids!));
+      return json({ deleted_count: deleted.size, not_found: ids!.filter((each) => !deleted.has(each)) });
+    },
   );
 
   return server;

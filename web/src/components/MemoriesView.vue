@@ -3,17 +3,14 @@ import {
   DsButton,
   DsCallout,
   DsCheckbox,
+  DsChip,
   DsConfirmDialog,
   DsEmptyState,
-  DsFormField,
-  DsPageHeader,
   DsSearchField,
   DsSegmentedControl,
   DsSelectionBar,
   DsSkeletonList,
-  DsStatGrid,
-  DsStatTile,
-  DsTagInput,
+  DsText,
   useToaster,
   type DsSegmentedItem,
 } from "@hendemic/ds";
@@ -22,8 +19,10 @@ import { computed, onMounted, ref, watch } from "vue";
 import { api, messageOf, type MemoryFilter } from "../api";
 import type { Memory, Order, Overview, Scope } from "../types";
 import BulkTagDialog from "./BulkTagDialog.vue";
+import FilterMenu from "./FilterMenu.vue";
 import MemoryDialog from "./MemoryDialog.vue";
 import MemoryRow from "./MemoryRow.vue";
+import UsagePopover from "./UsagePopover.vue";
 
 const emit = defineEmits<{ "signed-out": [] }>();
 const toaster = useToaster();
@@ -31,15 +30,7 @@ const toaster = useToaster();
 const PAGE_SIZE = 50;
 // One slot for "it worked" toasts, so a run of quick edits replaces the message instead of stacking them.
 const STATUS_TOAST = "memories-status";
-const scopes: DsSegmentedItem<Scope>[] = [
-  { value: "all", label: "All" },
-  { value: "core", label: "Core" },
-  { value: "topical", label: "Topical" },
-];
-const orders: DsSegmentedItem<Order>[] = [
-  { value: "newest", label: "Newest" },
-  { value: "review", label: "Review due" },
-];
+const scopeLabels: Record<Exclude<Scope, "all">, string> = { core: "Core only", topical: "Not core" };
 
 // ── Filters ─────────────────────────────────────────────────────────────
 const searchText = ref("");
@@ -54,7 +45,13 @@ const filter = computed<MemoryFilter>(() => ({
   order: order.value,
 }));
 const searching = computed(() => query.value !== "");
-const filtered = computed(() => searching.value || scope.value !== "all" || filterTags.value.length > 0);
+const filtersApplied = computed(() => scope.value !== "all" || filterTags.value.length > 0);
+const filtered = computed(() => searching.value || filtersApplied.value);
+// Search results come back closest first, so the sort only applies to the plain list.
+const orders = computed<DsSegmentedItem<Order>[]>(() => [
+  { value: "newest", label: "Newest", disabled: searching.value },
+  { value: "review", label: "Review due", disabled: searching.value },
+]);
 
 // Search embeds the query on the server, so wait for a pause in typing.
 let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -124,16 +121,27 @@ const summary = computed(() => {
   const count = total.value;
   const noun = count === 1 ? "memory" : "memories";
   if (searching.value) return `${count} ${count === 1 ? "match" : "matches"} for “${query.value}”, closest first`;
-  const sorted = order.value === "review" ? "least recently reviewed first" : "newest first";
-  return `${count} ${filtered.value ? "matching " : ""}${noun}, ${sorted}`;
+  return `${count} ${filtered.value ? "matching " : ""}${noun}`;
 });
 
 function clearFilters() {
-  searchText.value = "";
-  query.value = "";
   scope.value = "all";
   filterTags.value = [];
 }
+
+function clearSearch() {
+  searchText.value = "";
+  query.value = "";
+}
+
+const removeTag = (tag: string) => (filterTags.value = filterTags.value.filter((t) => t !== tag));
+const clearEverything = () => {
+  clearSearch();
+  clearFilters();
+};
+const clearEverythingLabel = computed(() =>
+  searching.value && filtersApplied.value ? "Clear search and filters" : searching.value ? "Clear search" : "Clear filters",
+);
 
 // ── Selection ───────────────────────────────────────────────────────────
 const selected = ref(new Set<string>());
@@ -268,55 +276,66 @@ async function signOut() {
 
 <template>
   <main class="page memories">
-    <DsPageHeader title="Memories" :hide-title-below="false" :divider="false">
-      <template #actions>
-        <DsButton variant="primary" @click="openEditor(null)">
-          <template #icon><Plus :size="20" :stroke-width="1.75" /></template>
-          New memory
-        </DsButton>
-        <DsButton variant="ghost" icon-only-below="md" @click="signOut">
-          <template #icon><LogOut :size="20" :stroke-width="1.75" /></template>
-          Sign out
-        </DsButton>
-      </template>
-    </DsPageHeader>
-
-    <DsStatGrid :columns="3">
-      <DsStatTile label="Memories" :value="overview?.total" :loading="!overview" />
-      <DsStatTile
-        label="Core memories"
-        :value="overview?.core.count"
-        :caption="overview && `of ${overview.core.max_count} allowed`"
-        :loading="!overview"
-      />
-      <DsStatTile
-        label="Core characters"
-        :value="overview?.core.chars.toLocaleString()"
-        :caption="overview && `of ${overview.core.max_chars.toLocaleString()} allowed`"
-        :loading="!overview"
-      />
-    </DsStatGrid>
-
-    <section class="memories__filters" aria-label="Filters">
-      <DsSearchField v-model="searchText" placeholder="Search by meaning" label="Search memories" />
-      <div class="memories__filter-row">
-        <DsSegmentedControl v-model="scope" :items="scopes" size="sm" label="Show" />
-        <DsSegmentedControl v-model="order" :items="orders" size="sm" label="Sort" />
-        <DsFormField class="memories__tag-filter" label="Filter by tag" hide-label>
-          <DsTagInput v-model="filterTags" :suggestions="tagNames" :creatable="false" size="sm" placeholder="Filter by tag" />
-        </DsFormField>
+    <header class="memories__header">
+      <div class="memories__title">
+        <DsText variant="title" as="h1">Memories</DsText>
+        <UsagePopover :overview="overview" @open="loadOverview" />
       </div>
+      <DsButton variant="ghost" size="sm" icon-only-below="md" @click="signOut">
+        <template #icon><LogOut :size="18" :stroke-width="1.75" /></template>
+        Sign out
+      </DsButton>
+    </header>
+
+    <section class="memories__toolbar" aria-label="Filters and search">
+      <div class="memories__filters">
+        <FilterMenu v-model:scope="scope" v-model:tags="filterTags" :available="tagNames" @clear="clearFilters" />
+        <DsChip
+          v-if="scope !== 'all'"
+          variant="removable"
+          :label="scopeLabels[scope]"
+          :remove-label="`Remove filter: ${scopeLabels[scope]}`"
+          @remove="scope = 'all'"
+        />
+        <DsChip
+          v-for="tag in filterTags"
+          :key="tag"
+          variant="removable"
+          :label="`Tag: ${tag}`"
+          :remove-label="`Remove filter: tag ${tag}`"
+          @remove="removeTag(tag)"
+        />
+        <DsButton v-if="filtersApplied" variant="ghost" size="sm" @click="clearFilters">Clear filters</DsButton>
+      </div>
+      <DsSearchField v-model="searchText" class="memories__search" width="18rem" placeholder="Search by meaning" label="Search memories" />
     </section>
 
     <div class="memories__results">
-      <DsSelectionBar :count="selected.size" @clear="selected = new Set()">
-        <template #actions>
-          <DsButton size="sm" @click="markReviewed(selectedMemories)">Mark reviewed</DsButton>
-          <DsButton size="sm" @click="openTags('add')">Add tags</DsButton>
-          <DsButton size="sm" :disabled="!selectedTags.length" @click="openTags('remove')">Remove tags</DsButton>
-          <DsButton size="sm" variant="destructive" @click="askDelete(selectedMemories)">Delete</DsButton>
-        </template>
-      </DsSelectionBar>
+      <div class="memories__head">
+        <DsSelectionBar class="memories__selection" :count="selected.size" @clear="selected = new Set()">
+          <template #actions>
+            <DsButton size="sm" @click="markReviewed(selectedMemories)">Mark reviewed</DsButton>
+            <DsButton size="sm" @click="openTags('add')">Add tags</DsButton>
+            <DsButton size="sm" :disabled="!selectedTags.length" @click="openTags('remove')">Remove tags</DsButton>
+            <DsButton size="sm" variant="destructive" @click="askDelete(selectedMemories)">Delete</DsButton>
+          </template>
+        </DsSelectionBar>
+        <div class="memories__list-head" :inert="selected.size > 0">
+          <div class="memories__list-info">
+            <DsCheckbox v-if="memories.length && !loadError" :model-value="allSelected" @update:model-value="toggleAll">
+              Select all shown
+            </DsCheckbox>
+            <span v-if="!loadError && (!loading || memories.length)" class="memories__summary">{{ summary }}</span>
+          </div>
+          <div class="memories__list-actions">
+            <DsSegmentedControl v-model="order" :items="orders" size="sm" label="Sort" />
+            <DsButton variant="primary" size="sm" icon-only-below="md" @click="openEditor(null)">
+              <template #icon><Plus :size="18" :stroke-width="1.75" /></template>
+              New memory
+            </DsButton>
+          </div>
+        </div>
+      </div>
 
       <DsCallout v-if="loadError" tone="danger" title="Couldn't load memories">
         {{ loadError }}
@@ -328,18 +347,13 @@ async function signOut() {
         <DsEmptyState
           v-else-if="!memories.length"
           :title="filtered ? 'No memories match' : 'No memories yet'"
-          :description="filtered ? 'Try a different search or fewer filters.' : 'Add one here, or let Claude save them as you talk.'"
+          :description="filtered ? 'Try a different search or fewer filters.' : 'Add one with New memory, or let Claude save them as you talk.'"
         >
-          <template #actions>
-            <DsButton v-if="filtered" @click="clearFilters">Clear filters</DsButton>
-            <DsButton v-else variant="primary" @click="openEditor(null)">New memory</DsButton>
+          <template v-if="filtered" #actions>
+            <DsButton @click="clearEverything">{{ clearEverythingLabel }}</DsButton>
           </template>
         </DsEmptyState>
         <template v-else>
-          <div class="memories__list-head">
-            <DsCheckbox :model-value="allSelected" @update:model-value="toggleAll">Select all shown</DsCheckbox>
-            <span class="memories__summary">{{ summary }}</span>
-          </div>
           <ul class="memories__rows">
             <MemoryRow
               v-for="memory in memories"
@@ -404,26 +418,100 @@ async function signOut() {
   gap: var(--ds-space-4);
 }
 
-/* The header is built for an app shell's padded pane; here it lines up with the page column. */
-.memories > .ds-page-header {
-  --_pad-x: 0px;
+.memories__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
+}
+
+.memories__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2) var(--ds-space-3);
+  min-width: 0;
+}
+
+/* Filters on the left, search on the right; on a phone the search takes its own full-width line. */
+.memories__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  /* When the pills wrap, the search stays level with the first line. */
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--ds-space-3);
 }
 
 .memories__filters {
-  display: grid;
-  gap: var(--ds-space-3);
+  display: flex;
+  /* Pills wrap inside this box before the search leaves the line. */
+  flex: 1 1 20rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
 }
 
-.memories__filter-row {
+.memories__filters > .ds-chip {
+  max-width: 100%;
+}
+
+@media (width < 48rem) {
+  .memories__search {
+    flex-basis: 100%;
+  }
+
+  .memories__list-actions {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+}
+
+/* The selection bar takes the list heading's place while rows are selected, so it needs no band of its own. */
+.memories__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.memories__head > * {
+  grid-area: 1 / 1;
+}
+
+.memories__selection {
+  z-index: 1;
+  pointer-events: none;
+}
+
+.memories__selection > .ds-selection-bar {
+  pointer-events: auto;
+}
+
+/* On a phone the bulk actions wrap instead of pushing the page sideways. */
+.memories__selection .ds-selection-bar {
+  flex-wrap: wrap;
+}
+
+.memories__selection .ds-selection-bar__actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+.memories__list-head[inert] {
+  visibility: hidden;
+}
+
+.memories__list-info,
+.memories__list-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: start;
-  gap: var(--ds-space-3);
+  align-items: center;
+  gap: var(--ds-space-2) var(--ds-space-3);
+  min-width: 0;
 }
 
-.memories__tag-filter {
-  flex: 1 1 16rem;
-  min-width: 0;
+.memories__list-actions {
+  margin-left: auto;
 }
 
 .memories__list-head {
