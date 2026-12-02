@@ -7,21 +7,21 @@ import {
   DsConfirmDialog,
   DsEmptyState,
   DsSearchField,
-  DsSegmentedControl,
   DsSelectionBar,
   DsSkeletonList,
   DsText,
   useToaster,
-  type DsSegmentedItem,
 } from "@hendemic/ds";
 import { LogOut, Plus } from "@lucide/vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
 import { api, messageOf, type MemoryFilter } from "../api";
-import type { Memory, Order, Overview, Scope } from "../types";
+import { isComplete, loadView, ruleLabel, ruleParams, saveView, FIELD_LABELS, type Rule, type Sort } from "../filters";
+import type { Memory, Overview } from "../types";
 import BulkTagDialog from "./BulkTagDialog.vue";
 import FilterMenu from "./FilterMenu.vue";
 import MemoryDialog from "./MemoryDialog.vue";
 import MemoryRow from "./MemoryRow.vue";
+import SortMenu from "./SortMenu.vue";
 import UsagePopover from "./UsagePopover.vue";
 
 const emit = defineEmits<{ "signed-out": [] }>();
@@ -30,28 +30,23 @@ const toaster = useToaster();
 const PAGE_SIZE = 50;
 // One slot for "it worked" toasts, so a run of quick edits replaces the message instead of stacking them.
 const STATUS_TOAST = "memories-status";
-const scopeLabels: Record<Exclude<Scope, "all">, string> = { core: "Core only", topical: "Not core" };
 
 // ── Filters ─────────────────────────────────────────────────────────────
 const searchText = ref("");
 const query = ref("");
-const scope = ref<Scope>("all");
-const filterTags = ref<string[]>([]);
-const order = ref<Order>("newest");
-const filter = computed<MemoryFilter>(() => ({
-  query: query.value,
-  scope: scope.value,
-  tags: filterTags.value,
-  order: order.value,
-}));
+// Rules and sort are remembered per browser.
+const saved = loadView();
+const rules = ref<Rule[]>(saved.rules);
+const sort = ref<Sort>(saved.sort);
+watch([rules, sort], () => saveView({ rules: rules.value, sort: sort.value }), { deep: true });
+
+// Incomplete rules stay in the builder but don't filter, so editing one doesn't reload the list.
+const appliedRules = computed(() => rules.value.filter(isComplete));
+const filtersApplied = computed(() => appliedRules.value.length > 0);
+const filter = computed<MemoryFilter>(() => ({ query: query.value, rules: appliedRules.value, sort: sort.value }));
+const filterKey = computed(() => `${query.value}\n${ruleParams(appliedRules.value)}\n${sort.value.field}:${sort.value.dir}`);
 const searching = computed(() => query.value !== "");
-const filtersApplied = computed(() => scope.value !== "all" || filterTags.value.length > 0);
 const filtered = computed(() => searching.value || filtersApplied.value);
-// Search results come back closest first, so the sort only applies to the plain list.
-const orders = computed<DsSegmentedItem<Order>[]>(() => [
-  { value: "newest", label: "Newest", disabled: searching.value },
-  { value: "review", label: "Review due", disabled: searching.value },
-]);
 
 // Search embeds the query on the server, so wait for a pause in typing.
 let debounce: ReturnType<typeof setTimeout> | undefined;
@@ -112,7 +107,7 @@ async function loadMore() {
 }
 
 const refresh = () => Promise.all([load(), loadOverview()]);
-watch(filter, load);
+watch(filterKey, load);
 onMounted(refresh);
 
 const hasMore = computed(() => !searching.value && memories.value.length < total.value);
@@ -125,8 +120,7 @@ const summary = computed(() => {
 });
 
 function clearFilters() {
-  scope.value = "all";
-  filterTags.value = [];
+  rules.value = [];
 }
 
 function clearSearch() {
@@ -134,7 +128,15 @@ function clearSearch() {
   query.value = "";
 }
 
-const removeTag = (tag: string) => (filterTags.value = filterTags.value.filter((t) => t !== tag));
+// Focus moves to the next pill's remove button, or back to the Filter button.
+const filtersBar = useTemplateRef<HTMLElement>("filtersBar");
+async function removeRule(index: number) {
+  const rule = appliedRules.value[index];
+  rules.value = rules.value.filter((r) => r.field !== rule?.field);
+  await nextTick();
+  const removes = filtersBar.value?.querySelectorAll<HTMLElement>(".ds-chip__remove");
+  (removes?.[index] ?? removes?.[index - 1] ?? filtersBar.value?.querySelector<HTMLElement>("button"))?.focus();
+}
 const clearEverything = () => {
   clearSearch();
   clearFilters();
@@ -193,7 +195,7 @@ async function markReviewed(targets: Memory[]) {
       tone: "success",
       title: affected === 1 ? "Marked as reviewed" : `${affected} memories marked as reviewed`,
     });
-    // In review order the reviewed rows drop to the end, so reload rather than patch in place.
+    // Sorted by last reviewed, the reviewed rows move, so reload rather than patch in place.
     void load();
   } catch (err) {
     toaster.show({ tone: "danger", title: "Couldn't mark as reviewed", description: messageOf(err) });
@@ -277,33 +279,27 @@ async function signOut() {
 <template>
   <main class="page memories">
     <header class="memories__header">
-      <div class="memories__title">
-        <DsText variant="title" as="h1">Memories</DsText>
+      <DsText variant="title" as="h1">Memories</DsText>
+      <div class="memories__header-actions">
         <UsagePopover :overview="overview" @open="loadOverview" />
+        <DsButton variant="ghost" size="sm" icon-only-below="md" label="Sign out" @click="signOut">
+          <template #icon><LogOut :size="18" :stroke-width="1.75" /></template>
+          Sign out
+        </DsButton>
       </div>
-      <DsButton variant="ghost" size="sm" icon-only-below="md" @click="signOut">
-        <template #icon><LogOut :size="18" :stroke-width="1.75" /></template>
-        Sign out
-      </DsButton>
     </header>
 
     <section class="memories__toolbar" aria-label="Filters and search">
-      <div class="memories__filters">
-        <FilterMenu v-model:scope="scope" v-model:tags="filterTags" :available="tagNames" @clear="clearFilters" />
+      <div ref="filtersBar" class="memories__filters">
+        <FilterMenu v-model="rules" :applied="appliedRules.length" :tag-suggestions="tagNames" @clear="clearFilters" />
+        <SortMenu v-model="sort" :disabled="searching" />
         <DsChip
-          v-if="scope !== 'all'"
+          v-for="(rule, index) in appliedRules"
+          :key="rule.field"
           variant="removable"
-          :label="scopeLabels[scope]"
-          :remove-label="`Remove filter: ${scopeLabels[scope]}`"
-          @remove="scope = 'all'"
-        />
-        <DsChip
-          v-for="tag in filterTags"
-          :key="tag"
-          variant="removable"
-          :label="`Tag: ${tag}`"
-          :remove-label="`Remove filter: tag ${tag}`"
-          @remove="removeTag(tag)"
+          :label="ruleLabel(rule)"
+          :remove-label="`Remove filter: ${FIELD_LABELS[rule.field]}`"
+          @remove="removeRule(index)"
         />
         <DsButton v-if="filtersApplied" variant="ghost" size="sm" @click="clearFilters">Clear filters</DsButton>
       </div>
@@ -328,7 +324,6 @@ async function signOut() {
             <span v-if="!loadError && (!loading || memories.length)" class="memories__summary">{{ summary }}</span>
           </div>
           <div class="memories__list-actions">
-            <DsSegmentedControl v-model="order" :items="orders" size="sm" label="Sort" />
             <DsButton variant="primary" size="sm" icon-only-below="md" @click="openEditor(null)">
               <template #icon><Plus :size="18" :stroke-width="1.75" /></template>
               New memory
@@ -425,12 +420,10 @@ async function signOut() {
   gap: var(--ds-space-3);
 }
 
-.memories__title {
+.memories__header-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--ds-space-2) var(--ds-space-3);
-  min-width: 0;
+  gap: var(--ds-space-1);
 }
 
 /* Filters on the left, search on the right; on a phone the search takes its own full-width line. */
@@ -460,11 +453,6 @@ async function signOut() {
 @media (width < 48rem) {
   .memories__search {
     flex-basis: 100%;
-  }
-
-  .memories__list-actions {
-    flex: 1 1 100%;
-    justify-content: space-between;
   }
 }
 
@@ -511,12 +499,13 @@ async function signOut() {
 }
 
 .memories__list-actions {
+  flex: none;
   margin-left: auto;
 }
 
+/* New memory stays on the heading's line; the count wraps under "Select all shown" instead. */
 .memories__list-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-3);

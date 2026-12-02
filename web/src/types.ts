@@ -23,6 +23,3 @@ export interface Overview {
   topics: Topic[];
   core: { count: number; chars: number; max_count: number; max_chars: number };
 }
-
-export type Scope = "all" | "core" | "topical";
-export type Order = "newest" | "review";

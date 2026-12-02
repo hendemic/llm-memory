@@ -32,19 +32,41 @@ const tagList = z
   .transform((value) => value?.split(",").map((tag) => tag.trim()).filter(Boolean))
   .pipe(tags.optional())
   .transform((value) => (value?.length ? value : undefined));
-const coreFlag = z.enum(["true", "false"]).optional().transform((value) => (value === undefined ? undefined : value === "true"));
+const boolFlag = z.enum(["true", "false"]).optional().transform((value) => (value === undefined ? undefined : value === "true"));
 
-const listQuery = z.object({
-  tags: tagList,
-  core: coreFlag,
-  order: z.enum(["newest", "review"]).default("newest"),
-  limit: z.coerce.number().int().min(1).max(200).default(50),
-  offset: z.coerce.number().int().min(0).default(0),
-});
+// Range ends are ISO timestamps with an offset; `_from` is inclusive, `_to` exclusive.
+const instant = z.iso.datetime({ offset: true }).transform((value) => new Date(value)).optional();
+const filterQuery = z
+  .object({
+    tags: tagList,
+    core: boolFlag,
+    created_from: instant,
+    created_to: instant,
+    updated_from: instant,
+    updated_to: instant,
+    reviewed_from: instant,
+    reviewed_to: instant,
+    never_reviewed: boolFlag,
+  })
+  .transform(({ created_from, created_to, updated_from, updated_to, reviewed_from, reviewed_to, never_reviewed, ...rest }) => ({
+    ...rest,
+    created: { from: created_from, to: created_to },
+    updated: { from: updated_from, to: updated_to },
+    reviewed: { from: reviewed_from, to: reviewed_to },
+    neverReviewed: never_reviewed,
+  }));
+const listQuery = z
+  .object({
+    order: z.enum(["newest", "review"]).default("newest"),
+    // Overrides `order` when given.
+    sort: z.enum(["created", "updated", "reviewed"]).optional(),
+    dir: z.enum(["asc", "desc"]).default("desc"),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    offset: z.coerce.number().int().min(0).default(0),
+  })
+  .transform(({ sort, dir, ...rest }) => ({ ...rest, sort: sort && { field: sort, dir } }));
 const searchQuery = z.object({
   q: z.string().trim().min(1).max(8_000),
-  tags: tagList,
-  core: coreFlag,
   limit: z.coerce.number().int().min(1).max(50).default(50),
 });
 const createBody = z.object({
@@ -149,18 +171,17 @@ export function webApiRouter(): Router {
   });
 
   router.get("/memories", async (req, res) => {
-    const query = listQuery.parse(req.query);
-    const [memories, total] = await Promise.all([
-      listMemories({ ...query, namespace }),
-      countMemories({ ...query, namespace }),
-    ]);
+    const filter = { ...filterQuery.parse(req.query), namespace };
+    const page = listQuery.parse(req.query);
+    const [memories, total] = await Promise.all([listMemories({ ...filter, ...page }), countMemories(filter)]);
     res.json({ memories, total });
   });
 
+  // Every filter applies here too; results stay closest first, so there's no sort.
   router.get("/memories/search", async (req, res) => {
-    const { q, tags: tagFilter, core, limit } = searchQuery.parse(req.query);
-    const matches = await searchMemories({ namespace, query: q, tags: tagFilter, limit, minSimilarity: 0.2 });
-    const memories = core === undefined ? matches : matches.filter((memory) => memory.core === core);
+    const filter = filterQuery.parse(req.query);
+    const { q, limit } = searchQuery.parse(req.query);
+    const memories = await searchMemories({ ...filter, namespace, query: q, limit, minSimilarity: 0.2 });
     res.json({ memories, total: memories.length });
   });
 

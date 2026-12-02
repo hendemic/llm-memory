@@ -27,8 +27,27 @@ const LAST_CHECKED = "COALESCE(reviewed_at, created_at)";
 
 export type MemoryOrder = "newest" | "review";
 
-// Shared by listing and counting so a page and its total always agree.
-interface MemoryFilter {
+// The editor's sort: a date column and a direction. "reviewed" sorts by LAST_CHECKED.
+export type SortField = "created" | "updated" | "reviewed";
+export interface MemorySort {
+  field: SortField;
+  dir: "asc" | "desc";
+}
+
+const SORT_COLUMN: Record<SortField, string> = {
+  created: "created_at",
+  updated: "updated_at",
+  reviewed: LAST_CHECKED,
+};
+
+// Half-open range: from <= value < to. Either end may be missing.
+export interface DateRange {
+  from?: Date;
+  to?: Date;
+}
+
+// Shared by listing, counting and search so a page and its total always agree.
+export interface MemoryFilter {
   namespace: string;
   tags?: string[];
   core?: boolean;
@@ -36,13 +55,29 @@ interface MemoryFilter {
   notReviewedInDays?: number;
   // Only memories last checked before this moment.
   notReviewedSince?: Date;
+  created?: DateRange;
+  updated?: DateRange;
+  // The real reviewed_at: never-reviewed memories fall outside any range.
+  reviewed?: DateRange;
+  neverReviewed?: boolean;
 }
 
 const FILTER_SQL = `namespace = $1
        AND ($2::text[] IS NULL OR tags && $2::text[])
        AND ($3::boolean IS NULL OR core = $3::boolean)
        AND ($4::int IS NULL OR ${LAST_CHECKED} < now() - make_interval(days => $4::int))
-       AND ($5::timestamptz IS NULL OR ${LAST_CHECKED} < $5::timestamptz)`;
+       AND ($5::timestamptz IS NULL OR ${LAST_CHECKED} < $5::timestamptz)
+       AND ($6::timestamptz IS NULL OR created_at >= $6::timestamptz)
+       AND ($7::timestamptz IS NULL OR created_at < $7::timestamptz)
+       AND ($8::timestamptz IS NULL OR updated_at >= $8::timestamptz)
+       AND ($9::timestamptz IS NULL OR updated_at < $9::timestamptz)
+       AND ($10::timestamptz IS NULL OR reviewed_at >= $10::timestamptz)
+       AND ($11::timestamptz IS NULL OR reviewed_at < $11::timestamptz)
+       AND ($12::boolean IS NULL OR NOT $12::boolean OR reviewed_at IS NULL)`;
+
+// Statements number their own parameters after the filter's: param(1) is $13.
+const FILTER_PARAMS = 12;
+const param = (n: number) => `$${FILTER_PARAMS + n}`;
 
 function filterParams(filter: MemoryFilter): unknown[] {
   return [
@@ -51,6 +86,13 @@ function filterParams(filter: MemoryFilter): unknown[] {
     filter.core ?? null,
     filter.notReviewedInDays ?? null,
     filter.notReviewedSince ?? null,
+    filter.created?.from ?? null,
+    filter.created?.to ?? null,
+    filter.updated?.from ?? null,
+    filter.updated?.to ?? null,
+    filter.reviewed?.from ?? null,
+    filter.reviewed?.to ?? null,
+    filter.neverReviewed ?? null,
   ];
 }
 
@@ -103,42 +145,46 @@ export async function createMemory(input: {
   });
 }
 
-export async function searchMemories(input: {
-  namespace: string;
-  query: string;
-  limit: number;
-  tags?: string[];
-  minSimilarity: number;
-}): Promise<Memory[]> {
+// Filters apply before the limit, so a narrow filter still gets its closest matches.
+export async function searchMemories(
+  input: MemoryFilter & { query: string; limit: number; minSimilarity: number },
+): Promise<Memory[]> {
   const embedding = await embed(input.query);
   // Cosine distance (<=>) ranges 0..2; similarity = 1 - distance.
   const { rows } = await pool.query<Memory>(
     `SELECT * FROM (
-       SELECT ${COLUMNS}, 1 - (embedding <=> $1::vector) AS similarity
+       SELECT ${COLUMNS}, 1 - (embedding <=> ${param(1)}::vector) AS similarity
        FROM memories
-       WHERE namespace = $2 AND ($3::text[] IS NULL OR tags && $3::text[])
-       ORDER BY embedding <=> $1::vector
-       LIMIT $4
+       WHERE ${FILTER_SQL}
+       ORDER BY embedding <=> ${param(1)}::vector
+       LIMIT ${param(2)}
      ) ranked
-     WHERE similarity >= $5`,
-    [toVectorLiteral(embedding), input.namespace, input.tags ?? null, input.limit, input.minSimilarity],
+     WHERE similarity >= ${param(3)}`,
+    [...filterParams(input), toVectorLiteral(embedding), input.limit, input.minSimilarity],
   );
   return rows;
 }
 
 export async function listMemories(
-  input: MemoryFilter & { limit: number; offset: number; order?: MemoryOrder },
+  input: MemoryFilter & { limit: number; offset: number; order?: MemoryOrder; sort?: MemorySort },
 ): Promise<Memory[]> {
-  // "review": least recently checked first, so the memories most likely to be out of date lead.
-  const orderBy = input.order === "review" ? `${LAST_CHECKED}, created_at` : "created_at DESC";
   const { rows } = await pool.query<Memory>(
     `SELECT ${COLUMNS} FROM memories
      WHERE ${FILTER_SQL}
-     ORDER BY ${orderBy}
-     LIMIT $6 OFFSET $7`,
+     ORDER BY ${orderBy(input)}
+     LIMIT ${param(1)} OFFSET ${param(2)}`,
     [...filterParams(input), input.limit, input.offset],
   );
   return rows;
+}
+
+// `sort` wins over `order`. Ties break on created_at, then id, so pages never overlap.
+function orderBy(input: { order?: MemoryOrder; sort?: MemorySort }): string {
+  // "review": least recently checked first, so the memories most likely to be out of date lead.
+  if (!input.sort) return input.order === "review" ? `${LAST_CHECKED}, created_at` : "created_at DESC";
+  const dir = input.sort.dir === "asc" ? "ASC" : "DESC";
+  const tail = `created_at ${dir}, id ${dir}`;
+  return input.sort.field === "created" ? tail : `${SORT_COLUMN[input.sort.field]} ${dir}, ${tail}`;
 }
 
 export async function countMemories(input: MemoryFilter): Promise<number> {
@@ -294,7 +340,7 @@ export async function markReviewed(namespace: string, ids: string[]): Promise<st
 export async function markAllReviewed(input: MemoryFilter & { exceptIds?: string[] }): Promise<number> {
   const { rowCount } = await pool.query(
     `UPDATE memories SET reviewed_at = now()
-     WHERE ${FILTER_SQL} AND NOT (id = ANY($6::uuid[]))`,
+     WHERE ${FILTER_SQL} AND NOT (id = ANY(${param(1)}::uuid[]))`,
     [...filterParams(input), input.exceptIds ?? []],
   );
   return rowCount ?? 0;

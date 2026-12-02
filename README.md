@@ -72,11 +72,13 @@ See `.env.example`.
 
 ## Reviewing old memories
 
-Each memory has a `reviewed_at` timestamp: when it was last confirmed still true. `mark_reviewed` sets it, and so does rewriting a memory's content with `update_memory` or in the editor; changing only tags, metadata or `core` does not. It is `null` until one of those happens, and for ordering and the `not_reviewed_in_days` filter a memory that was never reviewed counts from its `created_at`. A review pass takes few tool calls: note the start time, call `list_memories` with `order: "review"`, `not_reviewed_since` set to that time and `limit: 200` (page with `offset` until `total` is covered), fix what is wrong with `update_memory` or `forget`, then call `mark_reviewed` once with `all_matching: { not_reviewed_since }` and `except_ids` for anything left undecided. The editor has the same order under "Review due" and a "Mark reviewed" action.
+Each memory has a `reviewed_at` timestamp: when it was last confirmed still true. `mark_reviewed` sets it, and so does rewriting a memory's content with `update_memory` or in the editor; changing only tags, metadata or `core` does not. It is `null` until one of those happens, and for ordering and the `not_reviewed_in_days` filter a memory that was never reviewed counts from its `created_at`. A review pass takes few tool calls: note the start time, call `list_memories` with `order: "review"`, `not_reviewed_since` set to that time and `limit: 200` (page with `offset` until `total` is covered), fix what is wrong with `update_memory` or `forget`, then call `mark_reviewed` once with `all_matching: { not_reviewed_since }` and `except_ids` for anything left undecided. The editor has the same order under Sort, "Last reviewed, oldest first", and a "Mark reviewed" action.
 
 ## Web editor
 
 The same service serves a small editor at `/` for browsing, searching, adding, editing and deleting memories, including bulk delete and retag. Sign in with `OWNER_PASSWORD`; the session is an httpOnly, SameSite=Strict cookie whose hash is stored in Postgres (`web_sessions`), valid for 30 days. Failed attempts share the rate limiter used by the OAuth consent page.
+
+The list filters by tag, core status, and created, last edited or last reviewed date (before, after or between whole days in the browser's time zone, or never reviewed), and sorts by any of those dates either way. Filters also narrow search results. The browser remembers the filters and sort in `localStorage`.
 
 The UI is a Vue 3 app in `web/`, built with Vite to `web/dist` as part of `npm run build` and talking to a JSON API under `/api`. Its components come from the `@hendemic/ds` design system, currently vendored under `web/vendor/ds` (see the README there for switching to the published package). Deletes are permanent, exactly like `forget`.
 

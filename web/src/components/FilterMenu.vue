@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { DS_MEDIA_MD_UP, DsButton, DsDialog, DsPopover, dsCountLabel, useMediaQuery } from "@hendemic/ds";
+import { DS_MEDIA_MD_UP, DsButton, DsDialog, DsPopover, DsText, dsCountLabel, useMediaQuery } from "@hendemic/ds";
 import { Funnel } from "@lucide/vue";
 import { computed, ref } from "vue";
-import type { Scope } from "../types";
-import FilterFields from "./FilterFields.vue";
+import type { Rule } from "../filters";
+import FilterBuilder from "./FilterBuilder.vue";
 
-/** "Filter" button opening the filter panel: a popover on desktop, a bottom sheet on phones. */
-const { available } = defineProps<{ available: string[] }>();
+/** "Filter" button opening the filter builder: a popover on desktop, a bottom sheet on phones. */
+const { applied, tagSuggestions } = defineProps<{
+  /** Complete rules: the ones actually filtering. */
+  applied: number;
+  tagSuggestions: string[];
+}>();
 const emit = defineEmits<{ clear: [] }>();
-const scope = defineModel<Scope>("scope", { required: true });
-const tags = defineModel<string[]>("tags", { required: true });
+const rules = defineModel<Rule[]>({ required: true });
 
 const open = ref(false);
-const applied = computed(() => tags.value.length + (scope.value === "all" ? 0 : 1));
-const buttonLabel = computed(() => dsCountLabel("Filter", applied.value, (n) => `${n} applied`));
+const buttonLabel = computed(() => dsCountLabel("Filter", applied, (n) => `${n} applied`));
 const mdUp = useMediaQuery(DS_MEDIA_MD_UP);
 </script>
 
@@ -25,7 +27,10 @@ const mdUp = useMediaQuery(DS_MEDIA_MD_UP);
         Filter
       </DsButton>
     </template>
-    <FilterFields v-model:scope="scope" v-model:tags="tags" :available="available" />
+    <div class="filter-menu__body">
+      <DsText variant="subheading" as="h2">Filters</DsText>
+      <FilterBuilder v-model="rules" :tag-suggestions="tagSuggestions" />
+    </div>
   </DsPopover>
 
   <template v-else>
@@ -34,9 +39,9 @@ const mdUp = useMediaQuery(DS_MEDIA_MD_UP);
       Filter
     </DsButton>
     <DsDialog v-model:open="open" layout="sheet" title="Filters">
-      <FilterFields v-model:scope="scope" v-model:tags="tags" :available="available" />
+      <FilterBuilder v-model="rules" :tag-suggestions="tagSuggestions" />
       <template #footer>
-        <DsButton v-if="applied > 0" variant="ghost" @click="emit('clear')">Clear filters</DsButton>
+        <DsButton v-if="rules.length > 0" variant="ghost" @click="emit('clear')">Clear filters</DsButton>
         <DsButton variant="primary" @click="open = false">Done</DsButton>
       </template>
     </DsDialog>
@@ -44,7 +49,14 @@ const mdUp = useMediaQuery(DS_MEDIA_MD_UP);
 </template>
 
 <style>
+/* Wider than a popover's default: a rule is a row of three controls. */
 .filter-menu__popover {
-  width: 20rem;
+  width: min(46rem, calc(100vw - 2 * var(--ds-space-4)));
+  max-width: none;
+}
+
+.filter-menu__body {
+  display: grid;
+  gap: var(--ds-space-3);
 }
 </style>
