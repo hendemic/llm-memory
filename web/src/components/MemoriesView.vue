@@ -158,12 +158,15 @@ const clearEverythingLabel = computed(() =>
 // ── Selection ───────────────────────────────────────────────────────────
 // Click selects one, Shift-click a range, Ctrl/Cmd-click toggles; a tap toggles on touch.
 const results = useTemplateRef<HTMLElement>("results");
+const selectingMore = ref(false);
 const selection = useListSelection({
   groups: () => [{ key: "memories", items: memories.value }],
   itemKey: (memory: Memory) => memory.id,
   root: results,
   // Escape is handled below, so it can leave text fields and open popovers alone.
   clearOnEscape: false,
+  // Phone: a tap picks one memory (its details open) until a long press starts a multi-selection.
+  toggleOnTap: () => (mdUp.value ? undefined : selectingMore.value),
 });
 const selectedMemories = computed(() => memories.value.filter((memory) => selection.isSelected(memory.id)));
 const single = computed(() => (selectedMemories.value.length === 1 ? selectedMemories.value[0] : undefined));
@@ -172,15 +175,54 @@ const allSelected = computed(() => memories.value.length > 0 && selection.count.
 // Desktop: a rail beside the list while anything is selected.
 const railOpen = computed(() => mdUp.value && selection.count.value > 0);
 
-// Phone: tapping a row opens its details in a sheet. "Select more" closes the sheet and keeps the
-// row selected, so further taps build a multi-selection; closing the sheet otherwise deselects.
-const selectingMore = ref(false);
+// Phone: tapping a row opens its details in a sheet, and closing the sheet deselects. Holding a
+// row down selects it and starts a multi-selection instead: taps then add and remove rows until
+// none are left.
 watch(selection.count, (count) => {
   if (count === 0) selectingMore.value = false;
 });
+
+const HOLD_MS = 450;
+const HOLD_SLOP = 10;
+let hold: { timer: number; x: number; y: number } | undefined;
+// The release after a hold would otherwise arrive as a tap on the same row and undo it.
+let swallowClick = false;
+function cancelHold() {
+  if (hold) window.clearTimeout(hold.timer);
+  hold = undefined;
+}
+function onRowsPointerDown(event: PointerEvent) {
+  cancelHold();
+  swallowClick = false;
+  if (mdUp.value || event.pointerType === "mouse" || !event.isPrimary) return;
+  const id = (event.target as Element).closest<HTMLElement>("[data-ds-row-id]")?.dataset.dsRowId;
+  if (!id) return;
+  const timer = window.setTimeout(() => {
+    hold = undefined;
+    swallowClick = true;
+    selectingMore.value = true;
+    if (!selection.isSelected(id)) selection.toggle(id);
+    navigator.vibrate?.(10);
+  }, HOLD_MS);
+  hold = { timer, x: event.clientX, y: event.clientY };
+}
+function onRowsPointerMove(event: PointerEvent) {
+  if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > HOLD_SLOP) cancelHold();
+}
+function onRowsClickCapture(event: MouseEvent) {
+  if (!swallowClick) return;
+  swallowClick = false;
+  event.preventDefault();
+  event.stopPropagation();
+}
+// The browser's own long-press menu would cover the selection it just made.
+function onRowsContextMenu(event: MouseEvent) {
+  if (!mdUp.value && (hold || swallowClick || selectingMore.value)) event.preventDefault();
+}
+onBeforeUnmount(cancelHold);
 const sheetOpen = computed(() => !mdUp.value && !!single.value && !selectingMore.value);
 // Only a close the person asked for (×, backdrop, Escape) deselects; the sheet also shuts when
-// "Select more" or a second selection takes it away.
+// the selection changes under it.
 function onSheetOpen(open: boolean) {
   if (!open && sheetOpen.value) selection.clear();
 }
@@ -453,7 +495,19 @@ async function signOut() {
             </template>
           </DsEmptyState>
           <template v-else>
-            <div class="memories__rows" role="grid" aria-multiselectable="true" aria-label="Memories">
+            <div
+              class="memories__rows"
+              role="grid"
+              aria-multiselectable="true"
+              aria-label="Memories"
+              :data-hold-select="!mdUp || undefined"
+              @pointerdown="onRowsPointerDown"
+              @pointermove="onRowsPointerMove"
+              @pointerup="cancelHold"
+              @pointercancel="cancelHold"
+              @click.capture="onRowsClickCapture"
+              @contextmenu="onRowsContextMenu"
+            >
               <MemoryRow
                 v-for="memory in memories"
                 :key="memory.id"
@@ -547,9 +601,6 @@ async function signOut() {
           :core="overview?.core"
           @updated="onDetailsUpdated"
         />
-        <DsButton class="memories__select-more" variant="ghost" size="sm" @click="selectingMore = true">
-          Select more memories
-        </DsButton>
       </template>
       <template v-if="single" #footer>
         <DsButton @click="single && markReviewed([single])">Mark reviewed</DsButton>
@@ -682,8 +733,11 @@ async function signOut() {
   gap: var(--ds-space-2);
 }
 
-.memories__select-more {
-  align-self: start;
+/* Holding a row selects it, so the hold mustn't also start the browser's text selection. */
+.memories__rows[data-hold-select] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 /* On a phone the selection bar takes the list heading's place while rows are selected, so it needs
