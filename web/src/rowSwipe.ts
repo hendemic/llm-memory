@@ -2,8 +2,11 @@ import { computed, onBeforeUnmount, onMounted, ref, type Ref } from "vue";
 
 export type SwipeAction = "delete" | "review" | "core";
 
-// Movement before the gesture commits to an axis, in px (as DsSwipeToDelete).
-const AXIS_LOCK = 5;
+// A drag this far down or up is a scroll, and stays one.
+const SCROLL_LOCK = 8;
+// A swipe starts only after this much sideways travel, clearly more sideways than vertical, so a
+// thumb drifting during a tap or a scroll doesn't move the row. The row then starts from rest.
+const SWIPE_START = 28;
 /** Distance past which letting go acts. */
 const SHORT = 80;
 /** Furthest a row travels to the left. */
@@ -27,6 +30,7 @@ export function useRowSwipe(row: Readonly<Ref<HTMLElement | null>>, enabled: () 
   let startX = 0;
   let startY = 0;
   let axis: "x" | "y" | null = null;
+  let originX = 0;
   let tracking = false;
 
   function onTouchStart(event: TouchEvent) {
@@ -46,11 +50,16 @@ export function useRowSwipe(row: Readonly<Ref<HTMLElement | null>>, enabled: () 
     if (!tracking || !touch) return;
     const dx = touch.clientX - startX;
     const dy = touch.clientY - startY;
-    if (!axis && (Math.abs(dx) > AXIS_LOCK || Math.abs(dy) > AXIS_LOCK)) axis = Math.abs(dx) >= Math.abs(dy) ? "x" : "y";
+    if (!axis) {
+      if (Math.abs(dx) >= SWIPE_START && Math.abs(dx) > 2 * Math.abs(dy)) {
+        axis = "x";
+        originX = touch.clientX;
+      } else if (Math.abs(dy) > SCROLL_LOCK) axis = "y";
+    }
     if (axis !== "x") return;
     // The horizontal gesture owns this touch now; keep the page from scrolling under it.
     event.preventDefault();
-    const next = Math.max(-MAX_LEFT, Math.min(long.value * 1.3, dx));
+    const next = Math.max(-MAX_LEFT, Math.min(long.value * 1.3, touch.clientX - originX));
     const action: SwipeAction = next < 0 ? "delete" : next >= long.value ? "core" : "review";
     const wasArmed = armed.value;
     offset.value = next;
