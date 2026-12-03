@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { DsRunPosition } from "@hendemic/ds";
-import { Pin } from "@lucide/vue";
+import { Check, Pin, PinOff, Trash2 } from "@lucide/vue";
+import { computed, useTemplateRef } from "vue";
+import { useRowSwipe, type SwipeAction } from "../rowSwipe";
 import type { TextEdit } from "../textEdits";
 import type { Memory } from "../types";
 import MemoryText from "./MemoryText.vue";
@@ -9,17 +11,20 @@ import MemoryText from "./MemoryText.vue";
  * One memory in the list: just its text, and a pin when it's core. Selection attributes
  * and handlers (`useListSelection().rowAttrs`) fall through onto the root.
  */
-const { memory, selected, runPosition, edit, editHint, focusCaret } = defineProps<{
+const { memory, selected, runPosition, edit, editHint, focusCaret, swipeable = false } = defineProps<{
   memory: Memory;
   selected: boolean;
   runPosition?: DsRunPosition;
   edit?: TextEdit;
   editHint: boolean;
   focusCaret?: number | null;
+  /** Touch swipes act on the row: left deletes, right marks reviewed, further right toggles core. */
+  swipeable?: boolean;
 }>();
 const emit = defineEmits<{
   /** Enter or F2 on the focused row. */
   edit: [];
+  swipe: [action: SwipeAction];
   "text-click": [event: MouseEvent, caret: number | undefined];
   "text-dblclick": [event: MouseEvent, caret: number | undefined];
   draft: [value: string];
@@ -27,6 +32,23 @@ const emit = defineEmits<{
   discard: [];
   focused: [];
 }>();
+
+const root = useTemplateRef<HTMLElement>("root");
+const swipe = useRowSwipe(
+  root,
+  () => swipeable && !edit,
+  (action) => emit("swipe", action),
+);
+const reveal = computed(() => {
+  switch (swipe.shown.value) {
+    case "delete":
+      return { icon: Trash2, label: "Delete" };
+    case "review":
+      return { icon: Check, label: "Reviewed" };
+    default:
+      return memory.core ? { icon: PinOff, label: "Remove from core" } : { icon: Pin, label: "Make core" };
+  }
+});
 
 // Opening or closing the editor replaces what was clicked before the click reaches the list, which
 // would then take it for a click on its background and clear the selection.
@@ -45,14 +67,35 @@ function onKeydown(event: KeyboardEvent) {
 
 <template>
   <div
+    ref="root"
     class="memory-row"
+    :data-swipeable="swipeable || undefined"
+    :data-swiping="swipe.revealed.value || undefined"
     :data-selected="selected || undefined"
     :data-run="selected ? (runPosition ?? 'single') : undefined"
     :data-editing="edit ? '' : undefined"
     @click="onClick"
     @keydown="onKeydown"
   >
-    <div class="memory-row__cell" role="gridcell">
+    <div
+      v-if="swipe.revealed.value"
+      class="memory-row__reveal"
+      :data-action="swipe.shown.value"
+      :data-springing="swipe.springing.value || undefined"
+      :style="{ '--_travel': `${Math.abs(swipe.offset.value)}px` }"
+      aria-hidden="true"
+    >
+      <component :is="reveal.icon" :size="20" :stroke-width="1.75" />
+      <span>{{ reveal.label }}</span>
+    </div>
+    <div
+      class="memory-row__cell"
+      role="gridcell"
+      :data-springing="swipe.springing.value || undefined"
+      :style="swipe.offset.value !== 0 ? { transform: `translateX(${swipe.offset.value}px)` } : undefined"
+      @transitionend.self="swipe.settle()"
+      @transitioncancel.self="swipe.settle()"
+    >
       <span v-if="memory.core" class="memory-row__core" role="img" aria-label="Core memory" title="Core memory">
         <Pin :size="16" :stroke-width="1.75" aria-hidden="true" />
       </span>
@@ -90,6 +133,56 @@ function onKeydown(event: KeyboardEvent) {
   grid-template-columns: 1rem minmax(0, 75ch);
   gap: var(--ds-space-2);
   align-items: start;
+}
+
+/* Swipes: the text slides with the finger and a coloured band fills the gap it opens. */
+.memory-row[data-swipeable] {
+  touch-action: pan-y;
+}
+
+.memory-row[data-swiping] {
+  overflow: hidden;
+}
+
+.memory-row__reveal {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--_travel, 0);
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  box-sizing: border-box;
+  padding-inline: var(--ds-space-4);
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--ds-type-secondary-size);
+  background: var(--ds-success);
+  color: var(--ds-text-on-success);
+}
+
+.memory-row__reveal > svg {
+  flex: none;
+}
+
+.memory-row__reveal[data-action="core"] {
+  background: var(--ds-surface-inverse);
+  color: var(--ds-text-on-inverse);
+}
+
+.memory-row__reveal[data-action="delete"] {
+  inset-inline: auto 0;
+  flex-direction: row-reverse;
+  background: var(--ds-danger);
+  color: var(--ds-text-on-danger);
+}
+
+.memory-row__cell[data-springing] {
+  transition: transform var(--ds-duration-base) var(--ds-ease);
+}
+
+.memory-row__reveal[data-springing] {
+  transition: width var(--ds-duration-base) var(--ds-ease);
 }
 
 .memory-row__core {
@@ -153,7 +246,9 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .memory-row {
+  .memory-row,
+  .memory-row__cell[data-springing],
+  .memory-row__reveal[data-springing] {
     transition: none;
   }
 }

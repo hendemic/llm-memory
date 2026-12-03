@@ -27,6 +27,7 @@ import BulkTagDialog from "./BulkTagDialog.vue";
 import FilterMenu from "./FilterMenu.vue";
 import MemoryDetails from "./MemoryDetails.vue";
 import MemoryDialog from "./MemoryDialog.vue";
+import type { SwipeAction } from "../rowSwipe";
 import MemoryRow from "./MemoryRow.vue";
 import MemoryText from "./MemoryText.vue";
 import SortMenu from "./SortMenu.vue";
@@ -350,6 +351,24 @@ async function markReviewed(targets: Memory[]) {
   }
 }
 
+// ── Swipes (touch) ──────────────────────────────────────────────────────
+// Left deletes (after the usual confirmation), right marks reviewed, further right toggles core.
+async function toggleCore(memory: Memory) {
+  try {
+    replaceMemory(await api.update(memory.id, { core: !memory.core }));
+    toaster.show({ id: STATUS_TOAST, tone: "success", title: memory.core ? "Removed from core" : "Made core" });
+    void loadOverview();
+  } catch (err) {
+    toaster.show({ tone: "danger", title: "Couldn't change core", description: messageOf(err) });
+  }
+}
+
+function onRowSwipe(memory: Memory, action: SwipeAction) {
+  if (action === "delete") askDelete([memory]);
+  else if (action === "review") void markReviewed([memory]);
+  else void toggleCore(memory);
+}
+
 // ── Delete ──────────────────────────────────────────────────────────────
 const deleting = ref<Memory[]>([]);
 const deleteOpen = ref(false);
@@ -518,6 +537,8 @@ async function signOut() {
                 :edit="textEdits.get(memory.id)"
                 :edit-hint="mdUp && selection.count.value === 1 && selection.isSelected(memory.id)"
                 :focus-caret="caretFor(memory.id, 'row')"
+                :swipeable="!selectingMore"
+                @swipe="onRowSwipe(memory, $event)"
                 @edit="onRowEdit(memory)"
                 @text-click="(event, caret) => onRowTextClick(memory, event, caret)"
                 @text-dblclick="(event, caret) => onRowTextDblClick(memory, event, caret)"
@@ -749,6 +770,13 @@ async function signOut() {
 
 .memories__head > * {
   grid-area: 1 / 1;
+}
+
+/* While rows are selected the bar stays at the top of the screen as the list scrolls under it. */
+.memories__head:has(.ds-selection-bar) {
+  position: sticky;
+  top: 0;
+  z-index: var(--ds-z-raised);
 }
 
 .memories__selection {
