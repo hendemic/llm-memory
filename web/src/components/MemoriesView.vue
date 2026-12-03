@@ -1,31 +1,41 @@
 <script setup lang="ts">
 import {
+  DS_MEDIA_MD_UP,
   DsButton,
   DsCallout,
-  DsCheckbox,
   DsChip,
   DsConfirmDialog,
+  DsDialog,
   DsEmptyState,
+  DsPanel,
+  DsPanelSection,
   DsSearchField,
   DsSelectionBar,
   DsSkeletonList,
   DsText,
+  useListSelection,
+  useMediaQuery,
   useToaster,
 } from "@hendemic/ds";
 import { LogOut, Plus } from "@lucide/vue";
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { api, messageOf, type MemoryFilter } from "../api";
 import { isComplete, loadView, ruleLabel, ruleParams, saveView, FIELD_LABELS, type Rule, type Sort } from "../filters";
 import type { Memory, Overview } from "../types";
+import { useTextEdits } from "../textEdits";
 import BulkTagDialog from "./BulkTagDialog.vue";
 import FilterMenu from "./FilterMenu.vue";
+import MemoryDetails from "./MemoryDetails.vue";
 import MemoryDialog from "./MemoryDialog.vue";
 import MemoryRow from "./MemoryRow.vue";
+import MemoryText from "./MemoryText.vue";
 import SortMenu from "./SortMenu.vue";
 import UsagePopover from "./UsagePopover.vue";
 
 const emit = defineEmits<{ "signed-out": [] }>();
 const toaster = useToaster();
+// The details rail needs desktop width; under it they open in a bottom sheet.
+const mdUp = useMediaQuery(DS_MEDIA_MD_UP);
 
 const PAGE_SIZE = 50;
 // One slot for "it worked" toasts, so a run of quick edits replaces the message instead of stacking them.
@@ -79,9 +89,9 @@ async function load() {
   try {
     const page = searching.value ? await api.search(filter.value) : await api.list(filter.value, PAGE_SIZE, 0);
     if (seq !== loadSeq) return;
+    // The selection survives a reload; rows that left the list drop out of it on their own.
     memories.value = page.memories;
     total.value = page.total;
-    selected.value = new Set();
   } catch (err) {
     if (seq !== loadSeq) return;
     loadError.value = messageOf(err);
@@ -146,43 +156,139 @@ const clearEverythingLabel = computed(() =>
 );
 
 // ── Selection ───────────────────────────────────────────────────────────
-const selected = ref(new Set<string>());
-const selectedMemories = computed(() => memories.value.filter((memory) => selected.value.has(memory.id)));
-const allSelected = computed<boolean | "indeterminate">(() => {
-  if (selected.value.size === 0) return false;
-  return selected.value.size === memories.value.length ? true : "indeterminate";
+// Click selects one, Shift-click a range, Ctrl/Cmd-click toggles; a tap toggles on touch.
+const results = useTemplateRef<HTMLElement>("results");
+const selection = useListSelection({
+  groups: () => [{ key: "memories", items: memories.value }],
+  itemKey: (memory: Memory) => memory.id,
+  root: results,
+  // Escape is handled below, so it can leave text fields and open popovers alone.
+  clearOnEscape: false,
 });
+const selectedMemories = computed(() => memories.value.filter((memory) => selection.isSelected(memory.id)));
+const single = computed(() => (selectedMemories.value.length === 1 ? selectedMemories.value[0] : undefined));
+const allSelected = computed(() => memories.value.length > 0 && selection.count.value === memories.value.length);
 
-function setSelected(id: string, on: boolean) {
-  const next = new Set(selected.value);
-  if (on) next.add(id);
-  else next.delete(id);
-  selected.value = next;
+// Desktop: a rail beside the list while anything is selected.
+const railOpen = computed(() => mdUp.value && selection.count.value > 0);
+
+// Phone: tapping a row opens its details in a sheet. "Select more" closes the sheet and keeps the
+// row selected, so further taps build a multi-selection; closing the sheet otherwise deselects.
+const selectingMore = ref(false);
+watch(selection.count, (count) => {
+  if (count === 0) selectingMore.value = false;
+});
+const sheetOpen = computed(() => !mdUp.value && !!single.value && !selectingMore.value);
+// Only a close the person asked for (×, backdrop, Escape) deselects; the sheet also shuts when
+// "Select more" or a second selection takes it away.
+function onSheetOpen(open: boolean) {
+  if (!open && sheetOpen.value) selection.clear();
 }
 
-function toggleAll(value: boolean | "indeterminate") {
-  selected.value = value === true ? new Set(memories.value.map((memory) => memory.id)) : new Set();
+/** Puts focus back on a row when the control that had it went away. */
+async function refocusRow(id: string | undefined) {
+  await nextTick();
+  const active = document.activeElement;
+  if (id && mdUp.value && (!active || active === document.body)) selection.focusRow(id);
 }
 
-// ── Create and edit ─────────────────────────────────────────────────────
-const editorOpen = ref(false);
-const editing = ref<Memory | null>(null);
-
-function openEditor(memory: Memory | null) {
-  editing.value = memory;
-  editorOpen.value = true;
+function closeDetails() {
+  const id = selection.anchor.value ?? selectedMemories.value[0]?.id;
+  selection.clear();
+  void refocusRow(id);
 }
 
-function onSaved(memory: Memory, created: boolean) {
-  if (created) {
-    toaster.show({ id: STATUS_TOAST, tone: "success", title: "Memory added" });
-    void refresh();
-    return;
-  }
+const LEAVE_ESCAPE =
+  'input, textarea, select, [contenteditable="true"], [contenteditable=""], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+function onWindowKeydown(event: KeyboardEvent) {
+  if (event.key !== "Escape" || event.defaultPrevented || selection.count.value === 0) return;
+  // Escape in a field, a popover or a dialog belongs to that; the sheet deselects as it closes.
+  if (event.target instanceof Element && event.target.closest(LEAVE_ESCAPE)) return;
+  closeDetails();
+}
+
+function replaceMemory(memory: Memory) {
   // Keep the search score the row was found with; the saved copy doesn't carry one.
   memories.value = memories.value.map((m) => (m.id === memory.id ? { ...memory, similarity: m.similarity } : m));
+}
+
+function onDetailsUpdated(memory: Memory) {
+  replaceMemory(memory);
+  void loadOverview();
+}
+
+// ── Text editing ────────────────────────────────────────────────────────
+// Clicking the text of the one selected row, Enter or F2 on a row, or tapping the text in the
+// phone sheet edits it in place. Drafts outlive selection changes and reloads.
+const textEdits = useTextEdits(async (id, content) => {
+  replaceMemory(await api.update(id, { content }));
   toaster.show({ id: STATUS_TOAST, tone: "success", title: "Memory saved" });
   void loadOverview();
+});
+
+type EditPlace = "row" | "sheet";
+const focusRequest = ref<{ id: string; where: EditPlace; caret: number | null } | null>(null);
+const caretFor = (id: string, where: EditPlace) =>
+  focusRequest.value?.id === id && focusRequest.value.where === where ? focusRequest.value.caret : undefined;
+
+function startEdit(memory: Memory, where: EditPlace, caret?: number) {
+  textEdits.start(memory);
+  focusRequest.value = { id: memory.id, where, caret: caret ?? null };
+}
+
+function onRowTextClick(memory: Memory, event: MouseEvent, caret: number | undefined) {
+  if (!mdUp.value || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (selection.count.value !== 1 || !selection.isSelected(memory.id)) return;
+  // Dragging over the text to copy it isn't a request to edit.
+  if (window.getSelection()?.isCollapsed === false) return;
+  event.preventDefault();
+  startEdit(memory, "row", caret);
+}
+
+// A double-click edits whichever row it lands on (the browser's word selection gives way to the caret).
+function onRowTextDblClick(memory: Memory, event: MouseEvent, caret: number | undefined) {
+  if (!mdUp.value || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+  window.getSelection()?.removeAllRanges();
+  selection.set([memory.id]);
+  startEdit(memory, "row", caret);
+}
+
+function onRowEdit(memory: Memory) {
+  selection.set([memory.id]);
+  selectingMore.value = false;
+  startEdit(memory, mdUp.value ? "row" : "sheet");
+}
+
+async function saveText(memory: Memory) {
+  if (await textEdits.save(memory.id)) void refocusRow(memory.id);
+}
+
+function discardText(memory: Memory) {
+  textEdits.discard(memory.id);
+  void refocusRow(memory.id);
+}
+
+function onBeforeUnload(event: BeforeUnloadEvent) {
+  if (!textEdits.dirtyCount.value) return;
+  event.preventDefault();
+  event.returnValue = "";
+}
+
+onMounted(() => {
+  window.addEventListener("keydown", onWindowKeydown);
+  window.addEventListener("beforeunload", onBeforeUnload);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onWindowKeydown);
+  window.removeEventListener("beforeunload", onBeforeUnload);
+});
+
+// ── Create ──────────────────────────────────────────────────────────────
+const creating = ref(false);
+
+function onCreated() {
+  toaster.show({ id: STATUS_TOAST, tone: "success", title: "Memory added" });
+  void refresh();
 }
 
 // ── Review ──────────────────────────────────────────────────────────────
@@ -221,6 +327,9 @@ async function confirmDelete() {
     if (targets.length === 1 && targets[0]) await api.remove(targets[0].id);
     else await api.bulkDelete(targets.map((memory) => memory.id));
     deleteOpen.value = false;
+    // Deselect first, so the rail bound to a deleted memory goes before the memory does.
+    if (targets.some((memory) => selection.isSelected(memory.id))) selection.clear();
+    textEdits.forget(targets.map((memory) => memory.id));
     toaster.show({
       id: STATUS_TOAST,
       tone: "success",
@@ -306,82 +415,154 @@ async function signOut() {
       <DsSearchField v-model="searchText" class="memories__search" width="18rem" placeholder="Search by meaning" label="Search memories" />
     </section>
 
-    <div class="memories__results">
-      <div class="memories__head">
-        <DsSelectionBar class="memories__selection" :count="selected.size" @clear="selected = new Set()">
-          <template #actions>
-            <DsButton size="sm" @click="markReviewed(selectedMemories)">Mark reviewed</DsButton>
-            <DsButton size="sm" @click="openTags('add')">Add tags</DsButton>
-            <DsButton size="sm" :disabled="!selectedTags.length" @click="openTags('remove')">Remove tags</DsButton>
-            <DsButton size="sm" variant="destructive" @click="askDelete(selectedMemories)">Delete</DsButton>
-          </template>
-        </DsSelectionBar>
-        <div class="memories__list-head" :inert="selected.size > 0">
-          <div class="memories__list-info">
-            <DsCheckbox v-if="memories.length && !loadError" :model-value="allSelected" @update:model-value="toggleAll">
-              Select all shown
-            </DsCheckbox>
+    <div class="memories__body" :data-rail="railOpen || undefined">
+      <div ref="results" class="memories__results">
+        <div class="memories__head">
+          <DsSelectionBar v-if="!mdUp" class="memories__selection" :count="selection.count.value" @clear="selection.clear()">
+            <template #actions>
+              <DsButton v-if="!allSelected" size="sm" variant="ghost" @click="selection.selectAll()">Select all</DsButton>
+              <DsButton size="sm" @click="markReviewed(selectedMemories)">Mark reviewed</DsButton>
+              <DsButton size="sm" @click="openTags('add')">Add tags</DsButton>
+              <DsButton size="sm" :disabled="!selectedTags.length" @click="openTags('remove')">Remove tags</DsButton>
+              <DsButton size="sm" variant="destructive" @click="askDelete(selectedMemories)">Delete</DsButton>
+            </template>
+          </DsSelectionBar>
+          <div class="memories__list-head" :inert="!mdUp && selection.count.value > 0">
             <span v-if="!loadError && (!loading || memories.length)" class="memories__summary">{{ summary }}</span>
-          </div>
-          <div class="memories__list-actions">
-            <DsButton variant="primary" size="sm" icon-only-below="md" @click="openEditor(null)">
+            <DsButton class="memories__new" variant="primary" size="sm" icon-only-below="md" @click="creating = true">
               <template #icon><Plus :size="18" :stroke-width="1.75" /></template>
               New memory
             </DsButton>
           </div>
         </div>
+
+        <DsCallout v-if="loadError" tone="danger" title="Couldn't load memories">
+          {{ loadError }}
+          <template #actions><DsButton size="sm" @click="refresh">Try again</DsButton></template>
+        </DsCallout>
+
+        <section v-else class="memories__list" :aria-busy="loading">
+          <DsSkeletonList v-if="loading && !memories.length" :rows="6" />
+          <DsEmptyState
+            v-else-if="!memories.length"
+            :title="filtered ? 'No memories match' : 'No memories yet'"
+            :description="filtered ? 'Try a different search or fewer filters.' : 'Add one with New memory, or let Claude save them as you talk.'"
+          >
+            <template v-if="filtered" #actions>
+              <DsButton @click="clearEverything">{{ clearEverythingLabel }}</DsButton>
+            </template>
+          </DsEmptyState>
+          <template v-else>
+            <div class="memories__rows" role="grid" aria-multiselectable="true" aria-label="Memories">
+              <MemoryRow
+                v-for="memory in memories"
+                :key="memory.id"
+                v-bind="selection.rowAttrs(memory.id)"
+                :memory="memory"
+                :selected="selection.isSelected(memory.id)"
+                :run-position="selection.runPosition(memory.id)"
+                :edit="textEdits.get(memory.id)"
+                :edit-hint="mdUp && selection.count.value === 1 && selection.isSelected(memory.id)"
+                :focus-caret="caretFor(memory.id, 'row')"
+                @edit="onRowEdit(memory)"
+                @text-click="(event, caret) => onRowTextClick(memory, event, caret)"
+                @text-dblclick="(event, caret) => onRowTextDblClick(memory, event, caret)"
+                @draft="textEdits.setDraft(memory.id, $event)"
+                @save="saveText(memory)"
+                @discard="discardText(memory)"
+                @focused="focusRequest = null"
+              />
+            </div>
+            <div v-if="hasMore" class="memories__more">
+              <DsButton :loading="loadingMore" @click="loadMore">
+                Show more ({{ total - memories.length }} left)
+              </DsButton>
+            </div>
+          </template>
+        </section>
       </div>
 
-      <DsCallout v-if="loadError" tone="danger" title="Couldn't load memories">
-        {{ loadError }}
-        <template #actions><DsButton size="sm" @click="refresh">Try again</DsButton></template>
-      </DsCallout>
-
-      <section v-else class="memories__list" :aria-busy="loading">
-        <DsSkeletonList v-if="loading && !memories.length" :rows="6" />
-        <DsEmptyState
-          v-else-if="!memories.length"
-          :title="filtered ? 'No memories match' : 'No memories yet'"
-          :description="filtered ? 'Try a different search or fewer filters.' : 'Add one with New memory, or let Claude save them as you talk.'"
-        >
-          <template v-if="filtered" #actions>
-            <DsButton @click="clearEverything">{{ clearEverythingLabel }}</DsButton>
+      <aside v-if="railOpen" class="memories__rail" aria-label="Selection">
+        <DsPanel v-if="single" title="Memory details" footer-layout="fill" @close="closeDetails">
+          <MemoryDetails
+            :key="single.id"
+            :memory="single"
+            :tag-suggestions="tagNames"
+            :core="overview?.core"
+            @updated="onDetailsUpdated"
+          />
+          <template #footer>
+            <DsButton @click="markReviewed([single])">Mark reviewed</DsButton>
+            <DsButton variant="destructive" @click="askDelete([single])">Delete</DsButton>
           </template>
-        </DsEmptyState>
-        <template v-else>
-          <ul class="memories__rows">
-            <MemoryRow
-              v-for="memory in memories"
-              :key="memory.id"
-              :memory="memory"
-              :selected="selected.has(memory.id)"
-              @update:selected="setSelected(memory.id, $event)"
-              @reviewed="markReviewed([memory])"
-              @edit="openEditor(memory)"
-              @remove="askDelete([memory])"
-            />
+        </DsPanel>
+        <DsPanel v-else :title="`${selection.count.value} memories selected`" @close="closeDetails">
+          <ul class="memories__doomed">
+            <li v-for="memory in selectedMemories.slice(0, PREVIEW)" :key="memory.id">{{ memory.content }}</li>
+            <li v-if="selectedMemories.length > PREVIEW" class="memories__doomed-rest">
+              and {{ selectedMemories.length - PREVIEW }} more
+            </li>
           </ul>
-          <div v-if="hasMore" class="memories__more">
-            <DsButton :loading="loadingMore" @click="loadMore">
-              Show more ({{ total - memories.length }} left)
-            </DsButton>
+          <div class="memories__bulk">
+            <DsButton block @click="markReviewed(selectedMemories)">Mark reviewed</DsButton>
+            <DsButton block @click="openTags('add')">Add tags</DsButton>
+            <DsButton block :disabled="!selectedTags.length" @click="openTags('remove')">Remove tags</DsButton>
+            <DsButton block variant="destructive" @click="askDelete(selectedMemories)">Delete</DsButton>
           </div>
-        </template>
-      </section>
+          <DsText variant="secondary" as="p">
+            Shift-click to select a range. Ctrl-click or Cmd-click adds or removes one memory.
+          </DsText>
+        </DsPanel>
+      </aside>
     </div>
 
-    <MemoryDialog
-      v-model:open="editorOpen"
-      :memory="editing"
-      :tag-suggestions="tagNames"
-      :core="overview?.core"
-      @saved="onSaved"
-    />
+    <DsDialog
+      v-if="!mdUp"
+      :open="sheetOpen"
+      layout="sheet"
+      sheet-height="85dvh"
+      :return-focus="false"
+      title="Memory details"
+      @update:open="onSheetOpen"
+    >
+      <template v-if="single">
+        <DsPanelSection>
+          <MemoryText
+            :memory="single"
+            :edit="textEdits.get(single.id)"
+            :clamp="false"
+            edit-hint
+            :focus-caret="caretFor(single.id, 'sheet')"
+            @text-click="(_event, caret) => single && startEdit(single, 'sheet', caret)"
+            @draft="single && textEdits.setDraft(single.id, $event)"
+            @save="single && saveText(single)"
+            @discard="single && textEdits.discard(single.id)"
+            @focused="focusRequest = null"
+          />
+        </DsPanelSection>
+        <MemoryDetails
+          :key="single.id"
+          :memory="single"
+          :tag-suggestions="tagNames"
+          :core="overview?.core"
+          @updated="onDetailsUpdated"
+        />
+        <DsButton class="memories__select-more" variant="ghost" size="sm" @click="selectingMore = true">
+          Select more memories
+        </DsButton>
+      </template>
+      <template v-if="single" #footer>
+        <DsButton @click="single && markReviewed([single])">Mark reviewed</DsButton>
+        <DsButton variant="destructive" @click="single && askDelete([single])">Delete</DsButton>
+      </template>
+    </DsDialog>
+
+    <MemoryDialog v-model:open="creating" :tag-suggestions="tagNames" :core="overview?.core" @created="onCreated" />
 
     <BulkTagDialog
       v-model:open="tagOpen"
       :mode="tagMode"
-      :count="selected.size"
+      :count="selection.count.value"
       :suggestions="tagMode === 'add' ? tagNames : selectedTags"
       :pending="tagPending"
       :failure="tagFailure"
@@ -456,7 +637,57 @@ async function signOut() {
   }
 }
 
-/* The selection bar takes the list heading's place while rows are selected, so it needs no band of its own. */
+/* List on the left, details rail on the right. The list's left edge stays put as the rail comes and goes;
+   rows keep a readable measure of their own (see MemoryRow). */
+.memories__body {
+  --rail-width: 20rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--ds-space-5);
+}
+
+@media (width >= 64rem) {
+  .memories__body {
+    --rail-width: 22rem;
+  }
+}
+
+.memories__body[data-rail] {
+  grid-template-columns: minmax(0, 1fr) var(--rail-width);
+}
+
+/* The rail is the DsPanel's pane (the panel draws no outer edge), so it carries the edge the DS shell
+   gives its aside pane. It stays in view while the list scrolls. */
+.memories__rail {
+  position: sticky;
+  top: var(--ds-space-4);
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 2 * var(--ds-space-4));
+  overflow: hidden;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-container);
+  background: var(--ds-background);
+}
+
+.memories__rail > .ds-panel {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+.memories__bulk {
+  display: grid;
+  gap: var(--ds-space-2);
+}
+
+.memories__select-more {
+  align-self: start;
+}
+
+/* On a phone the selection bar takes the list heading's place while rows are selected, so it needs
+   no band of its own. */
 .memories__head {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -475,7 +706,7 @@ async function signOut() {
   pointer-events: auto;
 }
 
-/* On a phone the bulk actions wrap instead of pushing the page sideways. */
+/* The bulk actions wrap instead of pushing the page sideways. */
 .memories__selection .ds-selection-bar {
   flex-wrap: wrap;
 }
@@ -489,28 +720,18 @@ async function signOut() {
   visibility: hidden;
 }
 
-.memories__list-info,
-.memories__list-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ds-space-2) var(--ds-space-3);
-  min-width: 0;
-}
-
-.memories__list-actions {
-  flex: none;
-  margin-left: auto;
-}
-
-/* New memory stays on the heading's line; the count wraps under "Select all shown" instead. */
 .memories__list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--ds-space-3);
+  min-height: var(--ds-control-height-sm);
   padding: var(--ds-space-2) var(--ds-space-3);
   border-bottom: 1px solid var(--ds-border-strong);
+}
+
+.memories__new {
+  margin-left: auto;
 }
 
 .memories__summary {
@@ -518,10 +739,11 @@ async function signOut() {
   font-size: var(--ds-type-secondary-size);
 }
 
+/* Rows sit flush under the heading; selected ones round off inside it. */
 .memories__rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--ds-space-1);
 }
 
 .memories__more {

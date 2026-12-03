@@ -4,13 +4,12 @@ import { computed, ref, watch } from "vue";
 import { api, messageOf, type MemoryInput } from "../api";
 import type { Memory, Overview } from "../types";
 
-const { memory, tagSuggestions, core } = defineProps<{
-  /** The memory being edited, or null to create one. */
-  memory: Memory | null;
+// Creates a memory. Existing memories are edited in place: text in the list, the rest in the details rail.
+const { tagSuggestions, core } = defineProps<{
   tagSuggestions: readonly string[];
   core?: Overview["core"];
 }>();
-const emit = defineEmits<{ saved: [memory: Memory, created: boolean] }>();
+const emit = defineEmits<{ created: [memory: Memory] }>();
 const open = defineModel<boolean>("open", { default: false });
 
 const content = ref("");
@@ -21,13 +20,13 @@ const saving = ref(false);
 const failure = ref("");
 const submitted = ref(false);
 
-// Each time the dialog opens it starts from the memory as stored.
+// Each time the dialog opens it starts empty.
 watch(open, (isOpen) => {
   if (!isOpen) return;
-  content.value = memory?.content ?? "";
-  tags.value = [...(memory?.tags ?? [])];
-  isCore.value = memory?.core ?? false;
-  metadataText.value = JSON.stringify(memory?.metadata ?? {}, null, 2);
+  content.value = "";
+  tags.value = [];
+  isCore.value = false;
+  metadataText.value = "{}";
   failure.value = "";
   submitted.value = false;
 });
@@ -55,8 +54,6 @@ const coreHelp = computed(() =>
     : "Loads in every conversation.",
 );
 
-const sameTags = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((tag, i) => tag === b[i]);
-
 async function save() {
   submitted.value = true;
   if (saving.value || contentError.value || !metadata.value.value) return;
@@ -69,17 +66,7 @@ async function save() {
   saving.value = true;
   failure.value = "";
   try {
-    if (!memory) {
-      emit("saved", await api.create(next), true);
-    } else {
-      // Send only what changed: unchanged content is not re-embedded.
-      const changes: Partial<MemoryInput> = {};
-      if (next.content !== memory.content) changes.content = next.content;
-      if (!sameTags(next.tags, memory.tags)) changes.tags = next.tags;
-      if (JSON.stringify(next.metadata) !== JSON.stringify(memory.metadata)) changes.metadata = next.metadata;
-      if (next.core !== memory.core) changes.core = next.core;
-      emit("saved", Object.keys(changes).length ? await api.update(memory.id, changes) : memory, false);
-    }
+    emit("created", await api.create(next));
     open.value = false;
   } catch (err) {
     failure.value = messageOf(err);
@@ -92,7 +79,7 @@ async function save() {
 <template>
   <DsDialog
     v-model:open="open"
-    :title="memory ? 'Edit memory' : 'New memory'"
+    title="New memory"
     size="lg"
     :dismissible="{ outside: false, escape: false }"
   >
@@ -115,7 +102,7 @@ async function save() {
     <template #footer>
       <DsButton :disabled="saving" @click="open = false">Cancel</DsButton>
       <DsButton variant="primary" type="submit" form="memory-form" :loading="saving">
-        {{ memory ? "Save changes" : "Add memory" }}
+        Add memory
       </DsButton>
     </template>
   </DsDialog>
