@@ -152,8 +152,6 @@ function onKeydown(event: KeyboardEvent) {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
-  box-sizing: border-box;
-  padding-inline: var(--ds-space-4);
   overflow: hidden;
   white-space: nowrap;
   font-size: var(--ds-type-secondary-size);
@@ -161,8 +159,14 @@ function onKeydown(event: KeyboardEvent) {
   color: var(--ds-text-on-success);
 }
 
+/* The inset is on the icon, not the band, so the band is never wider than the gap. */
 .memory-row__reveal > svg {
   flex: none;
+  margin-inline-start: var(--ds-space-4);
+}
+
+.memory-row__reveal[data-action="delete"] > svg {
+  margin-inline: 0 var(--ds-space-4);
 }
 
 .memory-row__reveal[data-action="core"] {
