@@ -751,6 +751,13 @@ async function signOut() {
   grid-area: 1 / 1;
 }
 
+/* While rows are selected the bar stays at the top of the screen as the list scrolls under it. */
+.memories__head:has(.ds-selection-bar) {
+  position: sticky;
+  top: 0;
+  z-index: var(--ds-z-raised);
+}
+
 .memories__selection {
   z-index: 1;
   pointer-events: none;
