@@ -7,7 +7,8 @@ body,
 }
 
 .page {
-  max-width: 60rem;
+  /* Wide enough for the list and the details rail side by side. */
+  max-width: 84rem;
   margin: 0 auto;
   padding: var(--ds-space-6) var(--ds-space-4) var(--ds-space-10);
 }

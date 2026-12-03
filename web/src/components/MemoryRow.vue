@@ -1,122 +1,160 @@
 <script setup lang="ts">
-import { DsBadge, DsButton, DsCheckbox, DsChip, DsIconButton } from "@hendemic/ds";
-import { CircleCheck, Pencil, Pin, Trash2 } from "@lucide/vue";
-import { computed, ref } from "vue";
+import type { DsRunPosition } from "@hendemic/ds";
+import { Pin } from "@lucide/vue";
+import type { TextEdit } from "../textEdits";
 import type { Memory } from "../types";
+import MemoryText from "./MemoryText.vue";
 
-const { memory, selected } = defineProps<{ memory: Memory; selected: boolean }>();
-const emit = defineEmits<{ "update:selected": [value: boolean]; edit: []; remove: []; reviewed: [] }>();
+/**
+ * One memory in the list: just its text, and a pin when it's core. Selection attributes
+ * and handlers (`useListSelection().rowAttrs`) fall through onto the root.
+ */
+const { memory, selected, runPosition, edit, editHint, focusCaret } = defineProps<{
+  memory: Memory;
+  selected: boolean;
+  runPosition?: DsRunPosition;
+  edit?: TextEdit;
+  editHint: boolean;
+  focusCaret?: number | null;
+}>();
+const emit = defineEmits<{
+  /** Enter or F2 on the focused row. */
+  edit: [];
+  "text-click": [event: MouseEvent, caret: number | undefined];
+  "text-dblclick": [event: MouseEvent, caret: number | undefined];
+  draft: [value: string];
+  save: [];
+  discard: [];
+  focused: [];
+}>();
 
-// Long memories are clamped so the list stays scannable; the full text is one click away.
-const CLAMP_CHARS = 420;
-const expanded = ref(false);
-const long = computed(() => memory.content.length > CLAMP_CHARS || memory.content.split("\n").length > 6);
+// Opening or closing the editor replaces what was clicked before the click reaches the list, which
+// would then take it for a click on its background and clear the selection.
+function onClick(event: MouseEvent) {
+  if (event.target instanceof Node && !event.target.isConnected) event.stopPropagation();
+}
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
-const updated = computed(() => dateFormat.format(new Date(memory.updated_at)));
-const reviewed = computed(() =>
-  memory.reviewed_at ? `Reviewed ${dateFormat.format(new Date(memory.reviewed_at))}` : "Not reviewed yet",
-);
-const match = computed(() =>
-  memory.similarity === undefined ? undefined : `${Math.round(memory.similarity * 100)}% match`,
-);
-const metadataCount = computed(() => Object.keys(memory.metadata).length);
+function onKeydown(event: KeyboardEvent) {
+  if (event.target !== event.currentTarget || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key === "Enter" || event.key === "F2") {
+    event.preventDefault();
+    emit("edit");
+  }
+}
 </script>
 
 <template>
-  <li class="memory-row" :data-selected="selected || undefined">
-    <DsCheckbox
-      class="memory-row__check"
-      :model-value="selected"
-      label="Select memory"
-      @update:model-value="emit('update:selected', $event === true)"
-    />
-    <div class="memory-row__body">
-      <p :class="['memory-row__content', long && !expanded && 'memory-row__content--clamped']">{{ memory.content }}</p>
-      <DsButton v-if="long" variant="link" size="sm" :aria-expanded="expanded" @click="expanded = !expanded">
-        {{ expanded ? "Show less" : "Show more" }}
-      </DsButton>
-      <div class="memory-row__meta">
-        <DsBadge v-if="memory.core" tone="wayfinding">
-          <template #icon><Pin :size="14" :stroke-width="1.75" /></template>
-          Core
-        </DsBadge>
-        <DsChip v-for="tag in memory.tags" :key="tag" :label="tag" size="sm" />
-        <span class="memory-row__facts">
-          <template v-if="match">{{ match }} · </template>Updated {{ updated }} · {{ reviewed
-          }}<template v-if="metadataCount"> · {{ metadataCount }} metadata {{ metadataCount === 1 ? "field" : "fields" }}</template>
-        </span>
-      </div>
+  <div
+    class="memory-row"
+    :data-selected="selected || undefined"
+    :data-run="selected ? (runPosition ?? 'single') : undefined"
+    :data-editing="edit ? '' : undefined"
+    @click="onClick"
+    @keydown="onKeydown"
+  >
+    <div class="memory-row__cell" role="gridcell">
+      <span v-if="memory.core" class="memory-row__core" role="img" aria-label="Core memory" title="Core memory">
+        <Pin :size="16" :stroke-width="1.75" aria-hidden="true" />
+      </span>
+      <MemoryText
+        class="memory-row__text"
+        :memory="memory"
+        :edit="edit"
+        :edit-hint="editHint"
+        :focus-caret="focusCaret"
+        @text-click="(event, caret) => emit('text-click', event, caret)"
+        @text-dblclick="(event, caret) => emit('text-dblclick', event, caret)"
+        @draft="emit('draft', $event)"
+        @save="emit('save')"
+        @discard="emit('discard')"
+        @focused="emit('focused')"
+      />
     </div>
-    <div class="memory-row__actions">
-      <DsIconButton size="sm" tone="quiet" label="Mark reviewed: still accurate" @click="emit('reviewed')">
-        <CircleCheck :size="20" :stroke-width="1.75" />
-      </DsIconButton>
-      <DsIconButton size="sm" tone="quiet" label="Edit memory" @click="emit('edit')">
-        <Pencil :size="20" :stroke-width="1.75" />
-      </DsIconButton>
-      <DsIconButton size="sm" tone="quiet" label="Delete memory" @click="emit('remove')">
-        <Trash2 :size="20" :stroke-width="1.75" />
-      </DsIconButton>
-    </div>
-  </li>
+  </div>
 </template>
 
 <style>
 .memory-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: var(--ds-space-3);
-  align-items: start;
-  padding: var(--ds-space-4) var(--ds-space-3);
+  position: relative;
+  padding: var(--ds-space-3);
   border-bottom: 1px solid var(--ds-border);
+  border-radius: 0;
+  outline: none;
+  cursor: default;
+  transition: background-color var(--ds-duration-fast) var(--ds-ease);
 }
 
-.memory-row[data-selected] {
-  background: var(--ds-surface);
-}
-
-.memory-row__check {
-  /* Lines the box up with the first line of text. */
-  margin-top: 0.125rem;
-}
-
-.memory-row__body {
+/* A pin column on the left keeps every row's text on one edge; the text keeps a readable measure. */
+.memory-row__cell {
   display: grid;
+  grid-template-columns: 1rem minmax(0, 75ch);
   gap: var(--ds-space-2);
-  justify-items: start;
+  align-items: start;
 }
 
-.memory-row__content {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: var(--ds-type-body-leading);
-}
-
-.memory-row__content--clamped {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
-  overflow: hidden;
-}
-
-.memory-row__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--ds-space-2);
-}
-
-.memory-row__facts {
+.memory-row__core {
+  display: inline-flex;
+  /* Centres the pin on the first line of text. */
+  margin-top: calc((1em * var(--ds-type-body-leading) - 1rem) / 2);
   color: var(--ds-text-muted);
-  font-size: var(--ds-type-secondary-size);
-  line-height: var(--ds-type-secondary-leading);
 }
 
-.memory-row__actions {
-  display: flex;
-  gap: var(--ds-space-1);
+.memory-row__text {
+  grid-column: 2;
+}
+
+@media (hover: hover) {
+  .memory-row:not([data-selected]):hover {
+    background: var(--ds-surface-hover);
+  }
+}
+
+.memory-row:focus-visible {
+  outline: var(--ds-ring-width) solid var(--ds-focus-ring);
+  outline-offset: calc(-1 * var(--ds-ring-width));
+}
+
+/* Selected: the system's plain selection, the neutral inverse fill (as DsChecklistRow), with the
+   neutral roles re-pointed so text, links, icons and an open editor keep reading on it. */
+.memory-row[data-selected] {
+  --ds-text: var(--ds-text-on-inverse);
+  --ds-background: var(--ds-surface-inverse);
+  --ds-text-muted: color-mix(in srgb, var(--ds-text-on-inverse) 64%, transparent);
+  --ds-icons: var(--ds-text-on-inverse);
+  --ds-border-strong: color-mix(in srgb, var(--ds-text-on-inverse) 64%, transparent);
+  --ds-surface-hover: color-mix(in srgb, var(--ds-text-on-inverse) 14%, transparent);
+  /* For the editor: its focused edge, caret and saving fill. */
+  --ds-border-focus: var(--ds-text-on-inverse);
+  --ds-surface: color-mix(in srgb, var(--ds-text-on-inverse) 10%, transparent);
+  border-radius: var(--ds-radius-container);
+  border-bottom-color: transparent;
+  background: var(--ds-surface-inverse);
+  color: var(--ds-text);
+}
+
+/* The hairline above a selected row would cut into its rounded top. */
+.memory-row:has(+ .memory-row[data-selected]) {
+  border-bottom-color: transparent;
+}
+
+/* A run of adjacent selected rows is one block: only its ends round. */
+.memory-row[data-run="first"] {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.memory-row[data-run="middle"] {
+  border-radius: 0;
+}
+
+.memory-row[data-run="last"] {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .memory-row {
+    transition: none;
+  }
 }
 </style>
