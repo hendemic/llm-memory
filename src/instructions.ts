@@ -7,7 +7,7 @@ Start of every conversation: before replying to the first message, call load_cor
 
 recall: search when past context about the user, their projects, preferences or earlier decisions could matter, and before asking the user something they may already have told you.
 
-remember: save durable facts, preferences, decisions and project context as they come up, each as one self-contained statement that makes sense with no surrounding context ("User's home lab runs Proxmox on two nodes"). Don't save ephemeral chat details, anything only relevant to the current task, or secrets such as passwords, tokens and keys. Use a few short tags as categories, e.g. preference, person, project:<name>.
+remember: save durable facts, preferences, decisions and project context as they come up, each as one self-contained statement that makes sense with no surrounding context ("User's home lab runs Proxmox on two nodes"). Markdown is fine where structure helps. Don't save ephemeral chat details, anything only relevant to the current task, or secrets such as passwords, tokens and keys. Use a few short tags as categories, e.g. preference, person, project:<name>.
 
 When a stored fact changes, find it with recall and update_memory it instead of saving a duplicate. Use forget only when the user wants something deleted.
 

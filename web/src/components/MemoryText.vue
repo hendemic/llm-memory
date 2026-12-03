@@ -2,6 +2,7 @@
 import { DsButton, DsFormField, DsIconButton, DsTextArea } from "@hendemic/ds";
 import { Check, X } from "@lucide/vue";
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
+import { renderMarkdown, sourceOffset } from "../markdown";
 import { EMPTY_TEXT, type TextEdit } from "../textEdits";
 import type { Memory } from "../types";
 
@@ -35,6 +36,7 @@ const emit = defineEmits<{
 const CLAMP_CHARS = 420;
 const expanded = ref(false);
 const long = computed(() => clamp && (memory.content.length > CLAMP_CHARS || memory.content.split("\n").length > 6));
+const html = computed(() => renderMarkdown(memory.content));
 
 const dirty = computed(() => !!edit && edit.draft !== edit.base);
 const error = computed(() => edit?.error || (edit && !edit.draft.trim() ? EMPTY_TEXT : ""));
@@ -43,7 +45,7 @@ const root = useTemplateRef<HTMLElement>("root");
 const display = useTemplateRef<HTMLElement>("display");
 const area = useTemplateRef<{ $el: HTMLTextAreaElement }>("area");
 
-// Where in the text a click landed, so the editor opens with the caret there.
+// Where in the Markdown source a click on the rendered text landed, so the editor opens with the caret there.
 type CaretDoc = Document & {
   caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null;
   caretRangeFromPoint?: (x: number, y: number) => Range | null;
@@ -61,8 +63,8 @@ function caretAt(event: MouseEvent): number | undefined {
     node = range?.startContainer;
     offset = range?.startOffset;
   }
-  if (!node || offset === undefined || node.nodeType !== Node.TEXT_NODE || !display.value?.contains(node)) return undefined;
-  return offset;
+  if (!node || offset === undefined || !display.value) return undefined;
+  return sourceOffset(memory.content, display.value, node, offset);
 }
 
 watch(
@@ -79,6 +81,9 @@ watch(
   },
   { immediate: true },
 );
+
+// A click on a link follows the link; it isn't a request to edit.
+const onLink = (event: MouseEvent) => event.target instanceof Element && !!event.target.closest("a");
 
 function onKeydown(event: KeyboardEvent) {
   if (event.isComposing) return;
@@ -133,12 +138,14 @@ function onFocusOut(event: FocusEvent) {
       </div>
     </div>
     <template v-else>
-      <p
+      <!-- Safe as HTML: rendered with raw HTML off, see markdown.ts. -->
+      <div
         ref="display"
-        :class="['memory-text__content', long && !expanded && 'memory-text__content--clamped', editHint && 'memory-text__content--editable']"
-        @click="emit('text-click', $event, caretAt($event))"
-        @dblclick="emit('text-dblclick', $event, caretAt($event))"
-      >{{ memory.content }}</p>
+        :class="['memory-text__content', 'markdown', long && !expanded && 'memory-text__content--clamped', editHint && 'memory-text__content--editable']"
+        @click="onLink($event) || emit('text-click', $event, caretAt($event))"
+        @dblclick="onLink($event) || emit('text-dblclick', $event, caretAt($event))"
+        v-html="html"
+      />
       <DsButton v-if="long" variant="link" size="sm" :aria-expanded="expanded" @click="expanded = !expanded">
         {{ expanded ? "Show less" : "Show more" }}
       </DsButton>
@@ -155,18 +162,15 @@ function onFocusOut(event: FocusEvent) {
 }
 
 .memory-text__content {
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  line-height: var(--ds-type-body-leading);
+  justify-self: stretch;
+  min-width: 0;
 }
 
+/* Long memories show their first few lines, fading out. */
 .memory-text__content--clamped {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
+  max-height: calc(4.5em * var(--ds-type-body-leading));
   overflow: hidden;
+  mask-image: linear-gradient(to bottom, black calc(100% - 1.5em), transparent);
 }
 
 .memory-text__content--editable {
@@ -186,5 +190,103 @@ function onFocusOut(event: FocusEvent) {
   display: flex;
   gap: var(--ds-space-1);
   padding-top: var(--ds-space-2);
+}
+
+/* Rendered Markdown: type and spacing from the system's tokens. */
+.markdown {
+  overflow-wrap: anywhere;
+  line-height: var(--ds-type-body-leading);
+}
+
+.markdown :where(p, ul, ol, pre, blockquote, table, hr, h1, h2, h3, h4, h5, h6) {
+  margin: 0;
+}
+
+.markdown :where(* + p, * + ul, * + ol, * + pre, * + blockquote, * + table, * + hr) {
+  margin-top: var(--ds-space-2);
+}
+
+.markdown :where(* + h1, * + h2, * + h3, * + h4, * + h5, * + h6) {
+  margin-top: var(--ds-space-3);
+}
+
+.markdown :where(h1, h2) {
+  font-size: var(--ds-type-heading-size);
+  font-weight: var(--ds-type-heading-weight);
+  line-height: var(--ds-type-heading-leading);
+}
+
+.markdown :where(h3, h4, h5, h6) {
+  font-size: var(--ds-type-subheading-size);
+  font-weight: var(--ds-type-subheading-weight);
+  line-height: var(--ds-type-subheading-leading);
+}
+
+.markdown :where(ul, ol) {
+  padding-inline-start: var(--ds-space-5);
+}
+
+.markdown :where(li > ul, li > ol, li + li) {
+  margin-top: var(--ds-space-1);
+}
+
+.markdown a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+.markdown a:focus-visible {
+  outline: var(--ds-ring-width) solid var(--ds-focus-ring);
+  outline-offset: var(--ds-ring-offset);
+}
+
+.markdown code {
+  font-family: var(--ds-font-mono);
+  font-size: var(--ds-type-secondary-size);
+}
+
+.markdown :not(pre) > code {
+  padding: 0 var(--ds-space-1);
+  border-radius: var(--ds-space-1);
+  background: var(--ds-surface);
+}
+
+.markdown pre {
+  padding: var(--ds-space-2) var(--ds-space-3);
+  border: 1px solid var(--ds-border-strong);
+  border-radius: var(--ds-space-2);
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+.markdown blockquote {
+  padding-inline-start: var(--ds-space-3);
+  border-inline-start: 2px solid var(--ds-border-strong);
+  color: var(--ds-text-muted);
+}
+
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--ds-border-strong);
+}
+
+.markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: var(--ds-type-secondary-size);
+}
+
+.markdown :where(th, td) {
+  padding: var(--ds-space-1) var(--ds-space-2);
+  border: 1px solid var(--ds-border-strong);
+  text-align: start;
+}
+
+.markdown th {
+  font-weight: var(--ds-type-subheading-weight);
 }
 </style>

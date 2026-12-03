@@ -127,7 +127,7 @@ export function createServer({ namespace }: ServerOptions): McpServer {
         "self-contained statement (e.g. \"User prefers TypeScript over Python for new projects\"). Not for ephemeral " +
         "details or secrets. If the fact is already stored, use update_memory instead.",
       inputSchema: {
-        content: content.describe("The memory to store."),
+        content: content.describe("The memory to store. Plain text or Markdown; the editor renders Markdown."),
         tags: tags.default([]).describe("A few short category labels, e.g. ['preference', 'project:foo']."),
         metadata: metadata.default({}).describe("Optional arbitrary JSON metadata."),
         core: z
@@ -200,7 +200,7 @@ export function createServer({ namespace }: ServerOptions): McpServer {
         "a memory to core or demotes it to topical.",
       inputSchema: {
         id: z.uuid(),
-        content: content.optional(),
+        content: content.optional().describe("Replacement text, plain or Markdown."),
         tags: tags.optional().describe("Replaces the existing tags."),
         metadata: metadata.optional().describe("Replaces the existing metadata."),
         core: z

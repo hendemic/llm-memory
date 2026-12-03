@@ -85,7 +85,7 @@ async function save() {
   >
     <form id="memory-form" class="memory-form" novalidate @submit.prevent="save">
       <DsCallout v-if="failure" tone="danger">{{ failure }}</DsCallout>
-      <DsFormField label="Memory" required :error="contentError" help="One self-contained statement that makes sense with no surrounding context.">
+      <DsFormField label="Memory" required :error="contentError" help="One self-contained statement that makes sense with no surrounding context. Markdown works for lists, headings and links.">
         <DsTextArea v-model="content" :rows="5" :max-rows="16" />
       </DsFormField>
       <DsFormField label="Tags">
